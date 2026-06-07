@@ -159,6 +159,7 @@ export const usePetStore = defineStore('pet', {
         this.activePet = res.data
         this.showMessage('喂食成功！')
         await this.fetchDiary()
+        await this.fetchTasks()
       } catch (e) {
         this.showMessage(e.response?.data?.error || '操作失败')
       }
@@ -170,6 +171,7 @@ export const usePetStore = defineStore('pet', {
         this.activePet = res.data
         this.showMessage(action === 'bath' ? '洗澡完成！' : '梳毛完成！')
         await this.fetchDiary()
+        await this.fetchTasks()
       } catch (e) {
         this.showMessage(e.response?.data?.error || '操作失败')
       }
@@ -181,6 +183,7 @@ export const usePetStore = defineStore('pet', {
         this.activePet = res.data
         this.showMessage('玩得很开心！')
         await this.fetchDiary()
+        await this.fetchTasks()
       } catch (e) {
         this.showMessage(e.response?.data?.error || '操作失败')
       }
@@ -266,6 +269,7 @@ export const usePetStore = defineStore('pet', {
         if (res.data.success) {
           this.player.coins = res.data.coins
           this.showMessage(`签到成功！获得 ${res.data.reward} 金币！`)
+          await this.fetchTasks()
           return true
         }
       } catch (e) {
@@ -444,6 +448,14 @@ export const usePetStore = defineStore('pet', {
         this.showMessage(e.response?.data?.error || '互动失败')
       }
       return false
+    },
+
+    async interactPetsRaw(petId, targetId, type = 'play') {
+      const res = await axios.post(`/api/pets/${petId}/interact`, {
+        target_id: targetId,
+        type
+      })
+      return res.data
     },
 
     showMessage(msg) {

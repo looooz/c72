@@ -58,10 +58,10 @@ DAILY_TASKS = [
 ]
 
 EXPLORATION_PLACES = [
-    {'id': 'forest', 'name': '神秘森林', 'emoji': '🌲', 'duration': 60, 'min_level': 1, 'coin_reward': (10, 30), 'item_chance': 0.4},
-    {'id': 'mountain', 'name': '高山秘境', 'emoji': '⛰️', 'duration': 120, 'min_level': 3, 'coin_reward': (20, 50), 'item_chance': 0.5},
-    {'id': 'beach', 'name': '阳光海滩', 'emoji': '🏖️', 'duration': 90, 'min_level': 2, 'coin_reward': (15, 40), 'item_chance': 0.45},
-    {'id': 'cave', 'name': '幽暗洞穴', 'emoji': '🕳️', 'duration': 180, 'min_level': 5, 'coin_reward': (40, 80), 'item_chance': 0.6},
+    {'id': 'forest', 'name': '神秘森林', 'emoji': '🌲', 'duration': 10, 'min_level': 1, 'coin_reward': (10, 30), 'item_chance': 0.4},
+    {'id': 'mountain', 'name': '高山秘境', 'emoji': '⛰️', 'duration': 20, 'min_level': 3, 'coin_reward': (20, 50), 'item_chance': 0.5},
+    {'id': 'beach', 'name': '阳光海滩', 'emoji': '🏖️', 'duration': 15, 'min_level': 2, 'coin_reward': (15, 40), 'item_chance': 0.45},
+    {'id': 'cave', 'name': '幽暗洞穴', 'emoji': '🕳️', 'duration': 30, 'min_level': 5, 'coin_reward': (40, 80), 'item_chance': 0.6},
 ]
 
 EXPLORATION_ITEMS = ['food_normal', 'food_canned', 'shampoo', 'toy_ball', 'medicine', 'candy']
@@ -257,25 +257,40 @@ def get_pet_mood(pet):
     else:
         return {'emoji': '😊', 'text': '开心'}
 
-def add_diary_entry(pet_id, event_type, message):
-    with app.app_context():
-        db = get_db()
+def add_diary_entry(pet_id, event_type, message, db=None):
+    if db is None:
+        with app.app_context():
+            db = get_db()
+            db.execute('INSERT INTO diary (pet_id, event_type, message) VALUES (?, ?, ?)',
+                       (pet_id, event_type, message))
+            db.commit()
+    else:
         db.execute('INSERT INTO diary (pet_id, event_type, message) VALUES (?, ?, ?)',
                    (pet_id, event_type, message))
-        db.commit()
 
-def save_pet(pet):
-    db = get_db()
-    db.execute('''UPDATE pets SET 
-        name=?, type=?, color=?, stage=?, age=?, hunger=?, cleanliness=?, 
-        happiness=?, energy=?, health=?, is_sleeping=?, is_active=?, 
-        is_stored=?, is_exploring=?, last_updated=?, evolution_stage=? WHERE id=?''',
-        (pet['name'], pet['type'], pet['color'], pet['stage'], pet['age'],
-         pet['hunger'], pet['cleanliness'], pet['happiness'], pet['energy'],
-         pet['health'], pet['is_sleeping'], pet['is_active'],
-         pet.get('is_stored', 0), pet.get('is_exploring', 0),
-         pet['last_updated'], pet['evolution_stage'], pet['id']))
-    db.commit()
+def save_pet(pet, db=None):
+    if db is None:
+        db = get_db()
+        db.execute('''UPDATE pets SET 
+            name=?, type=?, color=?, stage=?, age=?, hunger=?, cleanliness=?, 
+            happiness=?, energy=?, health=?, is_sleeping=?, is_active=?, 
+            is_stored=?, is_exploring=?, last_updated=?, evolution_stage=? WHERE id=?''',
+            (pet['name'], pet['type'], pet['color'], pet['stage'], pet['age'],
+             pet['hunger'], pet['cleanliness'], pet['happiness'], pet['energy'],
+             pet['health'], pet['is_sleeping'], pet['is_active'],
+             pet.get('is_stored', 0), pet.get('is_exploring', 0),
+             pet['last_updated'], pet['evolution_stage'], pet['id']))
+        db.commit()
+    else:
+        db.execute('''UPDATE pets SET 
+            name=?, type=?, color=?, stage=?, age=?, hunger=?, cleanliness=?, 
+            happiness=?, energy=?, health=?, is_sleeping=?, is_active=?, 
+            is_stored=?, is_exploring=?, last_updated=?, evolution_stage=? WHERE id=?''',
+            (pet['name'], pet['type'], pet['color'], pet['stage'], pet['age'],
+             pet['hunger'], pet['cleanliness'], pet['happiness'], pet['energy'],
+             pet['health'], pet['is_sleeping'], pet['is_active'],
+             pet.get('is_stored', 0), pet.get('is_exploring', 0),
+             pet['last_updated'], pet['evolution_stage'], pet['id']))
 
 @app.route('/api/player', methods=['GET'])
 def get_player():
@@ -1000,7 +1015,7 @@ def start_exploration():
             return jsonify({'error': f'{pet_dict["name"]} 正在寄存中'}), 400
     
     start_time = datetime.now()
-    end_time = start_time + timedelta(minutes=place['duration'])
+    end_time = start_time + timedelta(seconds=place['duration'])
     
     cursor = db.execute('''INSERT INTO explorations (pet_ids, place_id, start_time, end_time)
                           VALUES (?, ?, ?, ?)''',
@@ -1011,7 +1026,7 @@ def start_exploration():
     for pid in pet_ids:
         db.execute('UPDATE pets SET is_exploring = 1 WHERE id = ?', (pid,))
         pet = db.execute('SELECT * FROM pets WHERE id = ?', (pid,)).fetchone()
-        add_diary_entry(pid, 'exploration', f'{pet["name"]} 出发去{place["name"]}探险了！')
+        add_diary_entry(pid, 'exploration', f'{pet["name"]} 出发去{place["name"]}探险了！', db)
     
     db.commit()
     
@@ -1062,8 +1077,8 @@ def claim_exploration(exp_id):
         pet_dict['energy'] = max(0, pet_dict['energy'] - 20)
         pet_dict['happiness'] = min(100, pet_dict['happiness'] + 10)
         pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        save_pet(pet_dict)
-        add_diary_entry(pid, 'exploration', f'{pet_dict["name"]} 探险回来啦！带回了宝物~')
+        save_pet(pet_dict, db)
+        add_diary_entry(pid, 'exploration', f'{pet_dict["name"]} 探险回来啦！带回了宝物~', db)
     
     db.execute('''UPDATE explorations SET status = 'completed', reward_coins = ?, reward_items = ?
                   WHERE id = ?''',
@@ -1112,7 +1127,7 @@ def store_pet(pet_id):
     if remaining:
         db.execute('UPDATE pets SET is_active = 1 WHERE id = ?', (remaining[0]['id'],))
     
-    add_diary_entry(pet_id, 'store', f'{pet["name"]} 被寄存起来了...')
+    add_diary_entry(pet_id, 'store', f'{pet["name"]} 被寄存起来了...', db)
     db.commit()
     return jsonify({'success': True})
 
@@ -1131,7 +1146,7 @@ def take_back_pet(pet_id):
     db.execute('DELETE FROM stored_pets WHERE pet_id = ?', (pet_id,))
     
     pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
-    add_diary_entry(pet_id, 'store', f'{pet["name"]} 回到了你的身边！')
+    add_diary_entry(pet_id, 'store', f'{pet["name"]} 回到了你的身边！', db)
     db.commit()
     return jsonify({'success': True})
 

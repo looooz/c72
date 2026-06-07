@@ -429,47 +429,86 @@
         <h2>🤝 宠物互动</h2>
         <p class="interact-desc">让你的宠物和小伙伴一起玩吧！</p>
         
-        <div class="interact-targets">
-          <h4>选择互动对象：</h4>
-          <div class="target-list">
-            <div
-              v-for="pet in otherPets"
-              :key="pet.id"
-              class="target-item card"
-              :class="{ selected: selectedTarget === pet.id }"
-              @click="selectedTarget = pet.id"
-            >
-              <span class="target-emoji">{{ pet.emoji }}</span>
-              <span class="target-name">{{ pet.name }}</span>
-              <span class="target-stage">{{ pet.stage_name }}</span>
+        <div v-if="!isInteracting && !interactResult">
+          <div class="interact-targets">
+            <h4>选择互动对象：</h4>
+            <div class="target-list">
+              <div
+                v-for="pet in otherPets"
+                :key="pet.id"
+                class="target-item card"
+                :class="{ selected: selectedTarget === pet.id }"
+                @click="selectedTarget = pet.id"
+              >
+                <span class="target-emoji">{{ pet.emoji }}</span>
+                <span class="target-name">{{ pet.name }}</span>
+                <span class="target-stage">{{ pet.stage_name }}</span>
+              </div>
             </div>
+          </div>
+
+          <div class="interact-types">
+            <h4>选择互动方式：</h4>
+            <div class="type-list">
+              <div
+                v-for="type in interactionTypes"
+                :key="type.id"
+                class="type-item card"
+                :class="{ selected: selectedType === type.id }"
+                @click="selectedType = type.id"
+              >
+                <span class="type-name">{{ type.name }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="interact-actions">
+            <button
+              class="btn btn-primary"
+              @click="startInteract"
+              :disabled="!selectedTarget || !selectedType"
+            >
+              ✨ 开始互动
+            </button>
+            <button class="btn" @click="showInteractModal = false">取消</button>
           </div>
         </div>
 
-        <div class="interact-types">
-          <h4>选择互动方式：</h4>
-          <div class="type-list">
-            <div
-              v-for="type in interactionTypes"
-              :key="type.id"
-              class="type-item card"
-              :class="{ selected: selectedType === type.id }"
-              @click="selectedType = type.id"
-            >
-              <span class="type-name">{{ type.name }}</span>
-            </div>
+        <div v-if="isInteracting" class="interacting-view">
+          <div class="interact-animation">
+            <span class="anim-pet anim-pet1" :class="{ 'animate-bounce': true }">
+              {{ store.activePet?.emoji }}
+            </span>
+            <span class="anim-hearts">
+              <span class="heart" style="animation-delay: 0s">❤️</span>
+              <span class="heart" style="animation-delay: 0.3s">💕</span>
+              <span class="heart" style="animation-delay: 0.6s">💖</span>
+            </span>
+            <span class="anim-pet anim-pet2" :class="{ 'animate-bounce-reverse': true }">
+              {{ targetPet?.emoji }}
+            </span>
           </div>
+          <p class="interact-status">{{ interactStatus }}</p>
         </div>
 
-        <div class="interact-actions">
-          <button
-            class="btn btn-primary"
-            @click="doInteract"
-            :disabled="!selectedTarget || !selectedType"
-          >
-            ✨ 开始互动
+        <div v-if="interactResult" class="interact-result">
+          <div class="result-header">
+            <span class="result-emoji">🎉</span>
+            <h3>互动完成！</h3>
+          </div>
+          <div class="result-pets">
+            <span class="result-pet">{{ store.activePet?.emoji }} {{ store.activePet?.name }}</span>
+            <span class="result-arrow">+</span>
+            <span class="result-pet">{{ targetPet?.emoji }} {{ targetPet?.name }}</span>
+          </div>
+          <p class="result-message">{{ interactResult.message }}</p>
+          <div class="result-rewards">
+            <span class="reward-item">💰 {{ interactResult.coin_reward }} 金币</span>
+            <span class="reward-item">😊 心情 +{{ interactResult.happiness_bonus }}</span>
+          </div>
+          <button class="btn btn-primary" @click="closeInteractModal">
+            太棒了！
           </button>
-          <button class="btn" @click="showInteractModal = false">取消</button>
         </div>
       </div>
     </div>
@@ -764,6 +803,14 @@ const interactionTypes = ref([
   { id: 'chat', name: '聊天谈心 💬' }
 ])
 const isPlaying = ref(false)
+const isInteracting = ref(false)
+const interactStatus = ref('')
+const interactResult = ref(null)
+
+const targetPet = computed(() => {
+  if (!selectedTarget.value) return null
+  return store.pets.find(p => p.id === selectedTarget.value)
+})
 
 const showTaskModal = ref(false)
 const showExploreModal = ref(false)
@@ -924,14 +971,56 @@ const deletePet = async () => {
   }
 }
 
-const doInteract = async () => {
+const interactMessages = {
+  play: ['它们在追逐打闹！', '玩得不亦乐乎！', '真是两个开心果！', '一起玩球球~'],
+  share: ['分享零食真开心！', '好东西要一起分享！', '真是大方的宝宝！'],
+  hug: ['紧紧抱在一起！', '好温暖的抱抱~', '感情真好！'],
+  chat: ['叽叽喳喳聊个不停！', '好像在说悄悄话~', '交流感情中...']
+}
+
+const startInteract = async () => {
   if (!store.activePet || !selectedTarget.value || !selectedType.value) return
-  const success = await store.interactPets(store.activePet.id, selectedTarget.value, selectedType.value)
-  if (success) {
-    showInteractModal.value = false
-    selectedTarget.value = null
-    selectedType.value = 'play'
+  
+  isInteracting.value = true
+  interactResult.value = null
+  
+  const messages = interactMessages[selectedType.value] || ['互动中...']
+  
+  for (let i = 0; i < messages.length; i++) {
+    interactStatus.value = messages[i]
+    await new Promise(resolve => setTimeout(resolve, 600))
   }
+  
+  const typeInfo = interactionTypes.value.find(t => t.id === selectedType.value)
+  interactStatus.value = `${typeInfo?.name || '互动'} 完成！`
+  
+  await new Promise(resolve => setTimeout(resolve, 500))
+  
+  try {
+    const res = await store.interactPetsRaw(store.activePet.id, selectedTarget.value, selectedType.value)
+    if (res?.success) {
+      interactResult.value = {
+        message: res.message,
+        coin_reward: res.coin_reward,
+        happiness_bonus: 10
+      }
+      store.player.coins = res.coins
+      await store.fetchPets()
+      await store.fetchDiary()
+    }
+  } catch (e) {
+    store.showMessage(e.response?.data?.error || '互动失败')
+  } finally {
+    isInteracting.value = false
+  }
+}
+
+const closeInteractModal = () => {
+  showInteractModal.value = false
+  selectedTarget.value = null
+  selectedType.value = 'play'
+  interactResult.value = null
+  isInteracting.value = false
 }
 
 const claimTask = async (taskId) => {
@@ -2015,5 +2104,143 @@ h3 {
 .storage-pet-item .btn {
   padding: 6px 12px;
   font-size: 0.9em;
+}
+
+.interacting-view {
+  text-align: center;
+  padding: 40px 20px;
+}
+
+.interact-animation {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 30px;
+}
+
+.anim-pet {
+  font-size: 4em;
+  display: inline-block;
+}
+
+.animate-bounce {
+  animation: bounceLeft 0.6s ease-in-out infinite;
+}
+
+.animate-bounce-reverse {
+  animation: bounceRight 0.6s ease-in-out infinite;
+}
+
+@keyframes bounceLeft {
+  0%, 100% { transform: translateY(0) rotate(-5deg); }
+  50% { transform: translateY(-20px) rotate(5deg); }
+}
+
+@keyframes bounceRight {
+  0%, 100% { transform: translateY(0) rotate(5deg); }
+  50% { transform: translateY(-20px) rotate(-5deg); }
+}
+
+.anim-hearts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: 120px;
+  justify-content: center;
+}
+
+.heart {
+  font-size: 1.5em;
+  animation: floatUp 1.5s ease-in-out infinite;
+  opacity: 0;
+}
+
+@keyframes floatUp {
+  0% { opacity: 0; transform: translateY(20px) scale(0.5); }
+  50% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-20px) scale(0.5); }
+}
+
+.interact-status {
+  font-size: 1.2em;
+  color: var(--text-color);
+  font-weight: bold;
+  animation: fadeIn 0.3s ease-in;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.interact-result {
+  text-align: center;
+  padding: 20px;
+}
+
+.result-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.result-emoji {
+  font-size: 2em;
+}
+
+.result-header h3 {
+  margin: 0;
+  color: var(--text-color);
+  font-size: 1.5em;
+}
+
+.result-pets {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  margin-bottom: 20px;
+  font-size: 1.2em;
+}
+
+.result-pet {
+  background: #fff3e0;
+  padding: 8px 16px;
+  border-radius: 20px;
+  border: 2px solid var(--primary-color);
+}
+
+.result-arrow {
+  font-size: 1.5em;
+  color: var(--primary-color);
+  font-weight: bold;
+}
+
+.result-message {
+  font-size: 1.1em;
+  color: var(--text-color);
+  margin-bottom: 20px;
+  padding: 15px;
+  background: #f5f5f5;
+  border-radius: 10px;
+}
+
+.result-rewards {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  margin-bottom: 25px;
+}
+
+.reward-item {
+  background: #fff8e1;
+  padding: 10px 20px;
+  border-radius: 10px;
+  font-weight: bold;
+  color: var(--warning-color);
+  border: 2px solid #ffc107;
 }
 </style>
