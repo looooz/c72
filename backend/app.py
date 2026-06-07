@@ -1,0 +1,650 @@
+import sqlite3
+import json
+import time
+import random
+from datetime import datetime, timedelta
+from flask import Flask, request, jsonify, g
+from flask_cors import CORS
+
+app = Flask(__name__)
+CORS(app)
+
+DATABASE = 'pet_game.db'
+
+PET_TYPES = {
+    'dinosaur': {'name': '小恐龙', 'emoji': '🦖', 'colors': ['绿色', '蓝色', '紫色']},
+    'cat': {'name': '小猫咪', 'emoji': '🐱', 'colors': ['橘色', '黑色', '白色']},
+    'dog': {'name': '小狗狗', 'emoji': '🐶', 'colors': ['黄色', '棕色', '黑白']},
+    'dragon': {'name': '小火龙', 'emoji': '🔥', 'colors': ['红色', '橙色', '金色']},
+    'penguin': {'name': '小企鹅', 'emoji': '🐧', 'colors': ['黑白', '蓝色', '粉色']}
+}
+
+ITEMS = {
+    'food_normal': {'name': '普通食物', 'price': 10, 'effect': {'hunger': 20, 'happiness': 5}},
+    'food_canned': {'name': '高级罐头', 'price': 30, 'effect': {'hunger': 40, 'happiness': 10}},
+    'shampoo': {'name': '沐浴露', 'price': 15, 'effect': {'cleanliness': 30, 'happiness': 5}},
+    'toy_ball': {'name': '玩具球', 'price': 20, 'effect': {'happiness': 25, 'energy': -10}},
+    'medicine': {'name': '万能药', 'price': 50, 'effect': {'health': 30}},
+    'candy': {'name': '彩虹糖', 'price': 25, 'effect': {'happiness': 50, 'health': -5}}
+}
+
+BACKGROUNDS = [
+    {'id': 'forest', 'name': '森林', 'price': 100, 'color': '#228B22'},
+    {'id': 'ocean', 'name': '海洋', 'price': 150, 'color': '#1E90FF'},
+    {'id': 'starry', 'name': '星空', 'price': 200, 'color': '#191970'},
+    {'id': 'cozy', 'name': '温馨小屋', 'price': 120, 'color': '#DEB887'}
+]
+
+def get_db():
+    db = getattr(g, '_database', None)
+    if db is None:
+        db = g._database = sqlite3.connect(DATABASE)
+        db.row_factory = sqlite3.Row
+    return db
+
+@app.teardown_appcontext
+def close_connection(exception):
+    db = getattr(g, '_database', None)
+    if db is not None:
+        db.close()
+
+def init_db():
+    with app.app_context():
+        db = get_db()
+        cursor = db.cursor()
+        
+        cursor.execute('''CREATE TABLE IF NOT EXISTS player (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            coins INTEGER DEFAULT 100,
+            last_checkin TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )''')
+        
+        cursor.execute('''CREATE TABLE IF NOT EXISTS pets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            type TEXT NOT NULL,
+            color TEXT NOT NULL,
+            stage TEXT DEFAULT 'egg',
+            age INTEGER DEFAULT 0,
+            hunger INTEGER DEFAULT 100,
+            cleanliness INTEGER DEFAULT 100,
+            happiness INTEGER DEFAULT 100,
+            energy INTEGER DEFAULT 100,
+            health INTEGER DEFAULT 100,
+            is_sleeping INTEGER DEFAULT 0,
+            is_active INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            last_updated TEXT DEFAULT CURRENT_TIMESTAMP,
+            evolution_stage INTEGER DEFAULT 0
+        )''')
+        
+        cursor.execute('''CREATE TABLE IF NOT EXISTS inventory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id TEXT NOT NULL,
+            quantity INTEGER DEFAULT 0
+        )''')
+        
+        cursor.execute('''CREATE TABLE IF NOT EXISTS diary (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pet_id INTEGER,
+            event_type TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )''')
+        
+        cursor.execute('''CREATE TABLE IF NOT EXISTS room_decor (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            background TEXT DEFAULT 'forest',
+            furniture TEXT DEFAULT '{}',
+            decorations TEXT DEFAULT '[]',
+            owned_backgrounds TEXT DEFAULT '["forest"]'
+        )''')
+        
+        cursor.execute('SELECT COUNT(*) FROM player')
+        if cursor.fetchone()[0] == 0:
+            cursor.execute('INSERT INTO player (coins) VALUES (100)')
+            cursor.execute('INSERT INTO room_decor DEFAULT VALUES')
+        
+        db.commit()
+
+def calculate_offline_stats(pet):
+    now = datetime.now()
+    last_updated = datetime.strptime(pet['last_updated'], '%Y-%m-%d %H:%M:%S')
+    hours_passed = (now - last_updated).total_seconds() / 3600
+    
+    if hours_passed < 0.01:
+        return dict(pet)
+    
+    updated = dict(pet)
+    
+    hunger_decay = 5 * hours_passed
+    cleanliness_decay = 3 * hours_passed
+    happiness_decay = 2 * hours_passed
+    energy_decay = 4 * hours_passed
+    
+    if pet['is_sleeping']:
+        energy_gain = 15 * hours_passed
+        updated['energy'] = min(100, updated['energy'] + energy_gain)
+        if updated['energy'] >= 100:
+            updated['is_sleeping'] = 0
+    else:
+        updated['energy'] = max(0, updated['energy'] - energy_decay)
+    
+    updated['hunger'] = max(0, updated['hunger'] - hunger_decay)
+    updated['cleanliness'] = max(0, updated['cleanliness'] - cleanliness_decay)
+    updated['happiness'] = max(0, updated['happiness'] - happiness_decay)
+    
+    if updated['hunger'] < 20 or updated['cleanliness'] < 20 or updated['happiness'] < 20:
+        updated['health'] = max(0, updated['health'] - 2 * hours_passed)
+    
+    days_passed = hours_passed / 24
+    updated['age'] += days_passed
+    
+    updated['last_updated'] = now.strftime('%Y-%m-%d %H:%M:%S')
+    
+    return updated
+
+def update_pet_stage(pet):
+    age = pet['age']
+    current_stage = pet['stage']
+    new_stage = current_stage
+    
+    if age >= 30 and current_stage != 'adult':
+        new_stage = 'adult'
+    elif age >= 7 and current_stage not in ['adult', 'teen']:
+        new_stage = 'teen'
+    elif age >= 1 and current_stage not in ['adult', 'teen', 'child']:
+        new_stage = 'child'
+    
+    if new_stage != current_stage:
+        pet['stage'] = new_stage
+        add_diary_entry(pet['id'], 'evolution', f'{pet["name"]} 成长到了 {get_stage_name(new_stage)}！')
+    
+    return pet
+
+def get_stage_name(stage):
+    names = {
+        'egg': '蛋期',
+        'child': '幼年期',
+        'teen': '成长期',
+        'adult': '成年期'
+    }
+    return names.get(stage, stage)
+
+def get_pet_emoji(pet):
+    pet_type = pet['type']
+    stage = pet['stage']
+    base = PET_TYPES[pet_type]['emoji']
+    
+    if stage == 'egg':
+        return '🥚'
+    elif stage == 'child':
+        return base
+    elif stage == 'teen':
+        return base
+    else:
+        return base
+
+def get_pet_mood(pet):
+    if pet['health'] < 50:
+        return {'emoji': '🤒', 'text': '生病'}
+    elif pet['hunger'] < 30:
+        return {'emoji': '🍽️', 'text': '饿了'}
+    elif pet['energy'] < 20:
+        return {'emoji': '😴', 'text': '困了'}
+    elif pet['cleanliness'] < 30:
+        return {'emoji': '💩', 'text': '脏了'}
+    elif pet['happiness'] < 30:
+        return {'emoji': '😢', 'text': '伤心'}
+    else:
+        return {'emoji': '😊', 'text': '开心'}
+
+def add_diary_entry(pet_id, event_type, message):
+    with app.app_context():
+        db = get_db()
+        db.execute('INSERT INTO diary (pet_id, event_type, message) VALUES (?, ?, ?)',
+                   (pet_id, event_type, message))
+        db.commit()
+
+def save_pet(pet):
+    db = get_db()
+    db.execute('''UPDATE pets SET 
+        name=?, type=?, color=?, stage=?, age=?, hunger=?, cleanliness=?, 
+        happiness=?, energy=?, health=?, is_sleeping=?, is_active=?, 
+        last_updated=?, evolution_stage=? WHERE id=?''',
+        (pet['name'], pet['type'], pet['color'], pet['stage'], pet['age'],
+         pet['hunger'], pet['cleanliness'], pet['happiness'], pet['energy'],
+         pet['health'], pet['is_sleeping'], pet['is_active'],
+         pet['last_updated'], pet['evolution_stage'], pet['id']))
+    db.commit()
+
+@app.route('/api/player', methods=['GET'])
+def get_player():
+    db = get_db()
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    return jsonify(dict(player))
+
+@app.route('/api/pets', methods=['GET'])
+def get_pets():
+    db = get_db()
+    pets = db.execute('SELECT * FROM pets').fetchall()
+    result = []
+    for pet in pets:
+        pet_dict = calculate_offline_stats(dict(pet))
+        pet_dict = update_pet_stage(pet_dict)
+        save_pet(pet_dict)
+        pet_dict['emoji'] = get_pet_emoji(pet_dict)
+        pet_dict['mood'] = get_pet_mood(pet_dict)
+        pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+        result.append(pet_dict)
+    return jsonify(result)
+
+@app.route('/api/pets/active', methods=['GET'])
+def get_active_pet():
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE is_active = 1 LIMIT 1').fetchone()
+    if pet:
+        pet_dict = calculate_offline_stats(dict(pet))
+        pet_dict = update_pet_stage(pet_dict)
+        save_pet(pet_dict)
+        pet_dict['emoji'] = get_pet_emoji(pet_dict)
+        pet_dict['mood'] = get_pet_mood(pet_dict)
+        pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+        return jsonify(pet_dict)
+    return jsonify(None)
+
+@app.route('/api/pets', methods=['POST'])
+def create_pet():
+    data = request.json
+    db = get_db()
+    
+    count = db.execute('SELECT COUNT(*) FROM pets').fetchone()[0]
+    if count >= 3:
+        return jsonify({'error': '最多只能拥有3只宠物'}), 400
+    
+    pet_type = data.get('type')
+    name = data.get('name', '我的宠物')
+    color = data.get('color', PET_TYPES[pet_type]['colors'][0])
+    
+    if pet_type not in PET_TYPES:
+        return jsonify({'error': '无效的宠物类型'}), 400
+    
+    if count == 0:
+        is_active = 1
+    else:
+        is_active = 0
+    
+    cursor = db.execute('''INSERT INTO pets (name, type, color, is_active)
+                          VALUES (?, ?, ?, ?)''', (name, pet_type, color, is_active))
+    pet_id = cursor.lastrowid
+    db.commit()
+    
+    add_diary_entry(pet_id, 'birth', f'{name} 出生了！')
+    
+    return jsonify({'success': True, 'pet_id': pet_id})
+
+@app.route('/api/pets/<int:pet_id>/activate', methods=['POST'])
+def activate_pet(pet_id):
+    db = get_db()
+    db.execute('UPDATE pets SET is_active = 0')
+    db.execute('UPDATE pets SET is_active = 1 WHERE id = ?', (pet_id,))
+    db.commit()
+    return jsonify({'success': True})
+
+@app.route('/api/pets/<int:pet_id>/feed', methods=['POST'])
+def feed_pet(pet_id):
+    data = request.json
+    item_id = data.get('item_id', 'food_normal')
+    
+    if item_id not in ITEMS:
+        return jsonify({'error': '无效的物品'}), 400
+    
+    item = ITEMS[item_id]
+    
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    pet_dict = calculate_offline_stats(dict(pet))
+    
+    if item_id == 'medicine' and pet_dict['health'] >= 100:
+        return jsonify({'error': '宠物很健康，不需要吃药'}), 400
+    
+    effect = item['effect']
+    for stat, value in effect.items():
+        if stat in pet_dict:
+            pet_dict[stat] = max(0, min(100, pet_dict[stat] + value))
+    
+    pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    save_pet(pet_dict)
+    
+    messages = {
+        'food_normal': f'{pet_dict["name"]} 吃得很开心！',
+        'food_canned': f'{pet_dict["name"]} 很喜欢这个罐头！',
+        'medicine': f'{pet_dict["name"]} 感觉好多了！'
+    }
+    add_diary_entry(pet_id, 'feed', messages.get(item_id, f'{pet_dict["name"]} 吃东西了！'))
+    
+    pet_dict['emoji'] = get_pet_emoji(pet_dict)
+    pet_dict['mood'] = get_pet_mood(pet_dict)
+    pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+    
+    return jsonify(pet_dict)
+
+@app.route('/api/pets/<int:pet_id>/clean', methods=['POST'])
+def clean_pet(pet_id):
+    data = request.json
+    action = data.get('action', 'bath')
+    
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    pet_dict = calculate_offline_stats(dict(pet))
+    
+    if action == 'bath':
+        pet_dict['cleanliness'] = min(100, pet_dict['cleanliness'] + 30)
+        pet_dict['happiness'] = min(100, pet_dict['happiness'] + 10)
+        msg = f'{pet_dict["name"]} 洗得干干净净！'
+    else:
+        pet_dict['cleanliness'] = min(100, pet_dict['cleanliness'] + 15)
+        pet_dict['happiness'] = min(100, pet_dict['happiness'] + 15)
+        msg = f'{pet_dict["name"]} 梳毛好舒服！'
+    
+    pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    save_pet(pet_dict)
+    
+    add_diary_entry(pet_id, 'clean', msg)
+    
+    pet_dict['emoji'] = get_pet_emoji(pet_dict)
+    pet_dict['mood'] = get_pet_mood(pet_dict)
+    pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+    
+    return jsonify(pet_dict)
+
+@app.route('/api/pets/<int:pet_id>/play', methods=['POST'])
+def play_with_pet(pet_id):
+    data = request.json
+    game = data.get('game', 'ball')
+    
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    pet_dict = calculate_offline_stats(dict(pet))
+    
+    if pet_dict['energy'] < 10:
+        return jsonify({'error': '宠物太累了，让它休息一下吧'}), 400
+    
+    if pet_dict['is_sleeping']:
+        return jsonify({'error': '宠物正在睡觉'}), 400
+    
+    games = {
+        'ball': {'happiness': 20, 'energy': -15, 'hunger': -5},
+        'teaser': {'happiness': 25, 'energy': -10, 'hunger': -3},
+        'tickle': {'happiness': 30, 'energy': -5, 'hunger': -2}
+    }
+    
+    if game in games:
+        effects = games[game]
+        for stat, value in effects.items():
+            if stat in pet_dict:
+                pet_dict[stat] = max(0, min(100, pet_dict[stat] + value))
+    
+    messages = {
+        'ball': f'{pet_dict["name"]} 追球追得好开心！',
+        'teaser': f'{pet_dict["name"]} 玩逗猫棒玩嗨了！',
+        'tickle': f'{pet_dict["name"]} 被挠得哈哈大笑！'
+    }
+    
+    pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    save_pet(pet_dict)
+    
+    add_diary_entry(pet_id, 'play', messages.get(game, f'{pet_dict["name"]} 玩得很开心！'))
+    
+    pet_dict['emoji'] = get_pet_emoji(pet_dict)
+    pet_dict['mood'] = get_pet_mood(pet_dict)
+    pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+    
+    return jsonify(pet_dict)
+
+@app.route('/api/pets/<int:pet_id>/sleep', methods=['POST'])
+def sleep_pet(pet_id):
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    pet_dict = calculate_offline_stats(dict(pet))
+    pet_dict['is_sleeping'] = 1
+    pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    save_pet(pet_dict)
+    
+    add_diary_entry(pet_id, 'sleep', f'{pet_dict["name"]} 睡着了... 💤')
+    
+    pet_dict['emoji'] = get_pet_emoji(pet_dict)
+    pet_dict['mood'] = get_pet_mood(pet_dict)
+    pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+    
+    return jsonify(pet_dict)
+
+@app.route('/api/pets/<int:pet_id>/wake', methods=['POST'])
+def wake_pet(pet_id):
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    pet_dict = calculate_offline_stats(dict(pet))
+    pet_dict['is_sleeping'] = 0
+    pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    save_pet(pet_dict)
+    
+    pet_dict['emoji'] = get_pet_emoji(pet_dict)
+    pet_dict['mood'] = get_pet_mood(pet_dict)
+    pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+    
+    return jsonify(pet_dict)
+
+@app.route('/api/pets/<int:pet_id>/pet', methods=['POST'])
+def pet_pet(pet_id):
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    pet_dict = calculate_offline_stats(dict(pet))
+    
+    if pet_dict['happiness'] < 30:
+        msg = f'{pet_dict["name"]} 不太想理你...'
+    else:
+        pet_dict['happiness'] = min(100, pet_dict['happiness'] + 5)
+        msg = f'{pet_dict["name"]} 蹭了蹭你，很开心！'
+    
+    pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    save_pet(pet_dict)
+    
+    pet_dict['emoji'] = get_pet_emoji(pet_dict)
+    pet_dict['mood'] = get_pet_mood(pet_dict)
+    pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+    
+    return jsonify({**pet_dict, 'message': msg})
+
+@app.route('/api/shop/items', methods=['GET'])
+def get_shop_items():
+    return jsonify(ITEMS)
+
+@app.route('/api/shop/buy', methods=['POST'])
+def buy_item():
+    data = request.json
+    item_id = data.get('item_id')
+    quantity = data.get('quantity', 1)
+    
+    if item_id not in ITEMS:
+        return jsonify({'error': '无效的物品'}), 400
+    
+    item = ITEMS[item_id]
+    total_cost = item['price'] * quantity
+    
+    db = get_db()
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    
+    if player['coins'] < total_cost:
+        return jsonify({'error': '金币不足'}), 400
+    
+    db.execute('UPDATE player SET coins = coins - ?', (total_cost,))
+    
+    inv = db.execute('SELECT * FROM inventory WHERE item_id = ?', (item_id,)).fetchone()
+    if inv:
+        db.execute('UPDATE inventory SET quantity = quantity + ? WHERE item_id = ?', (quantity, item_id))
+    else:
+        db.execute('INSERT INTO inventory (item_id, quantity) VALUES (?, ?)', (item_id, quantity))
+    
+    db.commit()
+    
+    return jsonify({'success': True, 'coins': player['coins'] - total_cost})
+
+@app.route('/api/inventory', methods=['GET'])
+def get_inventory():
+    db = get_db()
+    items = db.execute('SELECT * FROM inventory').fetchall()
+    result = {}
+    for item in items:
+        result[item['item_id']] = item['quantity']
+    return jsonify(result)
+
+@app.route('/api/inventory/use', methods=['POST'])
+def use_item():
+    data = request.json
+    item_id = data.get('item_id')
+    pet_id = data.get('pet_id')
+    
+    db = get_db()
+    inv = db.execute('SELECT * FROM inventory WHERE item_id = ?', (item_id,)).fetchone()
+    if not inv or inv['quantity'] <= 0:
+        return jsonify({'error': '物品不足'}), 400
+    
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    item = ITEMS.get(item_id)
+    if not item:
+        return jsonify({'error': '无效的物品'}), 400
+    
+    pet_dict = calculate_offline_stats(dict(pet))
+    effect = item['effect']
+    for stat, value in effect.items():
+        if stat in pet_dict:
+            pet_dict[stat] = max(0, min(100, pet_dict[stat] + value))
+    
+    pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    save_pet(pet_dict)
+    
+    db.execute('UPDATE inventory SET quantity = quantity - 1 WHERE item_id = ?', (item_id,))
+    db.commit()
+    
+    pet_dict['emoji'] = get_pet_emoji(pet_dict)
+    pet_dict['mood'] = get_pet_mood(pet_dict)
+    pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+    
+    return jsonify(pet_dict)
+
+@app.route('/api/diary', methods=['GET'])
+def get_diary():
+    db = get_db()
+    entries = db.execute('SELECT * FROM diary ORDER BY created_at DESC LIMIT 50').fetchall()
+    result = []
+    for entry in entries:
+        entry_dict = dict(entry)
+        pet = db.execute('SELECT name FROM pets WHERE id = ?', (entry['pet_id'],)).fetchone()
+        if pet:
+            entry_dict['pet_name'] = pet['name']
+        result.append(entry_dict)
+    return jsonify(result)
+
+@app.route('/api/room', methods=['GET'])
+def get_room():
+    db = get_db()
+    decor = db.execute('SELECT * FROM room_decor LIMIT 1').fetchone()
+    if decor:
+        result = dict(decor)
+        result['furniture'] = json.loads(result['furniture'])
+        result['decorations'] = json.loads(result['decorations'])
+        result['owned_backgrounds'] = json.loads(result['owned_backgrounds'])
+        return jsonify(result)
+    return jsonify(None)
+
+@app.route('/api/room/background', methods=['POST'])
+def change_background():
+    data = request.json
+    bg_id = data.get('background')
+    
+    bg = next((b for b in BACKGROUNDS if b['id'] == bg_id), None)
+    if not bg:
+        return jsonify({'error': '无效的背景'}), 400
+    
+    db = get_db()
+    decor = db.execute('SELECT * FROM room_decor LIMIT 1').fetchone()
+    owned = json.loads(decor['owned_backgrounds'])
+    
+    if bg_id not in owned:
+        player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+        if player['coins'] < bg['price']:
+            return jsonify({'error': '金币不足'}), 400
+        db.execute('UPDATE player SET coins = coins - ?', (bg['price'],))
+        owned.append(bg_id)
+        db.execute('UPDATE room_decor SET owned_backgrounds = ?', (json.dumps(owned),))
+    
+    db.execute('UPDATE room_decor SET background = ?', (bg_id,))
+    db.commit()
+    
+    return jsonify({'success': True})
+
+@app.route('/api/backgrounds', methods=['GET'])
+def get_backgrounds():
+    return jsonify(BACKGROUNDS)
+
+@app.route('/api/checkin', methods=['POST'])
+def daily_checkin():
+    db = get_db()
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    today = datetime.now().strftime('%Y-%m-%d')
+    
+    if player['last_checkin'] == today:
+        return jsonify({'error': '今天已经签到过了'}), 400
+    
+    reward = random.randint(20, 50)
+    db.execute('UPDATE player SET coins = coins + ?, last_checkin = ?', (reward, today))
+    db.commit()
+    
+    return jsonify({'success': True, 'reward': reward, 'coins': player['coins'] + reward})
+
+@app.route('/api/pet-types', methods=['GET'])
+def get_pet_types():
+    return jsonify(PET_TYPES)
+
+@app.route('/api/pets/<int:pet_id>', methods=['DELETE'])
+def delete_pet(pet_id):
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    db.execute('DELETE FROM pets WHERE id = ?', (pet_id,))
+    db.execute('DELETE FROM diary WHERE pet_id = ?', (pet_id,))
+    
+    remaining = db.execute('SELECT * FROM pets').fetchall()
+    if remaining:
+        db.execute('UPDATE pets SET is_active = 1 WHERE id = ?', (remaining[0]['id'],))
+    
+    db.commit()
+    return jsonify({'success': True})
+
+if __name__ == '__main__':
+    init_db()
+    app.run(host='0.0.0.0', port=5001, debug=True)
