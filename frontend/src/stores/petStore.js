@@ -336,6 +336,18 @@ export const usePetStore = defineStore('pet', {
       return false
     },
 
+    async deletePet(petId) {
+      try {
+        await axios.delete(`/api/pets/${petId}`)
+        await this.fetchPets()
+        this.showMessage('宠物已放生')
+        return true
+      } catch (e) {
+        this.showMessage(e.response?.data?.error || '操作失败')
+      }
+      return false
+    },
+
     async fetchTasks() {
       try {
         const res = await axios.get('/api/tasks')

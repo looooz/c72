@@ -1174,6 +1174,24 @@ def give_away_pet(pet_id):
     db.commit()
     return jsonify({'success': True, 'coins': player['coins'] + bonus_coins, 'bonus': bonus_coins})
 
+@app.route('/api/pets/<int:pet_id>', methods=['DELETE'])
+def delete_pet(pet_id):
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    db.execute('DELETE FROM stored_pets WHERE pet_id = ?', (pet_id,))
+    db.execute('DELETE FROM pets WHERE id = ?', (pet_id,))
+    db.execute('DELETE FROM diary WHERE pet_id = ?', (pet_id,))
+    
+    remaining = db.execute('SELECT * FROM pets WHERE is_stored = 0 AND is_exploring = 0').fetchall()
+    if remaining:
+        db.execute('UPDATE pets SET is_active = 1 WHERE id = ?', (remaining[0]['id'],))
+    
+    db.commit()
+    return jsonify({'success': True})
+
 if __name__ == '__main__':
     init_db()
     app.run(host='0.0.0.0', port=5001, debug=True)

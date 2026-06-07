@@ -37,10 +37,11 @@
           :key="pet.id"
           class="pet-tab"
           :class="{ active: pet.is_active }"
+          @click="switchPet(pet.id)"
         >
-          <span class="tab-emoji" @click="switchPet(pet.id)">{{ pet.emoji }}</span>
-          <span class="tab-name" @click="switchPet(pet.id)">{{ pet.name }}</span>
-          <span class="tab-delete" @click="confirmDelete(pet)" title="放生宠物">✕</span>
+          <span class="tab-emoji">{{ pet.emoji }}</span>
+          <span class="tab-name">{{ pet.name }}</span>
+          <span class="tab-delete" @click.stop="confirmDelete(pet)" title="放生宠物">✕</span>
         </div>
         <button
           v-if="store.pets.length < 3"
@@ -200,15 +201,15 @@
           <span class="btn-icon">🤝</span>
           <span>互动</span>
         </button>
-        <button class="action-btn" @click="showTaskModal = true">
+        <button class="action-btn" @click="openTaskModal">
           <span class="btn-icon">📋</span>
           <span>任务</span>
         </button>
-        <button class="action-btn" @click="showExploreModal = true">
+        <button class="action-btn" @click="openExploreModal">
           <span class="btn-icon">🗺️</span>
           <span>探险</span>
         </button>
-        <button class="action-btn" @click="showStorageModal = true">
+        <button class="action-btn" @click="openStorageModal">
           <span class="btn-icon">📦</span>
           <span>寄存</span>
         </button>
@@ -493,21 +494,23 @@
 
         <div v-if="interactResult" class="interact-result">
           <div class="result-header">
-            <span class="result-emoji">🎉</span>
-            <h3>互动完成！</h3>
+            <span class="result-emoji">{{ interactResult.isError ? '😢' : '🎉' }}</span>
+            <h3>{{ interactResult.isError ? '互动出了点小问题' : '互动完成！' }}</h3>
           </div>
-          <div class="result-pets">
+          <div v-if="!interactResult.isError" class="result-pets">
             <span class="result-pet">{{ store.activePet?.emoji }} {{ store.activePet?.name }}</span>
             <span class="result-arrow">+</span>
             <span class="result-pet">{{ targetPet?.emoji }} {{ targetPet?.name }}</span>
           </div>
-          <p class="result-message">{{ interactResult.message }}</p>
-          <div class="result-rewards">
+          <p class="result-message" :class="{ 'error-message': interactResult.isError }">
+            {{ interactResult.message }}
+          </p>
+          <div v-if="!interactResult.isError" class="result-rewards">
             <span class="reward-item">💰 {{ interactResult.coin_reward }} 金币</span>
             <span class="reward-item">😊 心情 +{{ interactResult.happiness_bonus }}</span>
           </div>
           <button class="btn btn-primary" @click="closeInteractModal">
-            太棒了！
+            {{ interactResult.isError ? '知道了' : '太棒了！' }}
           </button>
         </div>
       </div>
@@ -987,6 +990,7 @@ const startInteract = async () => {
   const messages = interactMessages[selectedType.value] || ['互动中...']
   
   for (let i = 0; i < messages.length; i++) {
+    if (!isInteracting.value) return
     interactStatus.value = messages[i]
     await new Promise(resolve => setTimeout(resolve, 600))
   }
@@ -1007,9 +1011,21 @@ const startInteract = async () => {
       store.player.coins = res.coins
       await store.fetchPets()
       await store.fetchDiary()
+    } else {
+      interactResult.value = {
+        message: res?.error || '互动失败',
+        coin_reward: 0,
+        happiness_bonus: 0,
+        isError: true
+      }
     }
   } catch (e) {
-    store.showMessage(e.response?.data?.error || '互动失败')
+    interactResult.value = {
+      message: e.response?.data?.error || '互动失败',
+      coin_reward: 0,
+      happiness_bonus: 0,
+      isError: true
+    }
   } finally {
     isInteracting.value = false
   }
@@ -1021,6 +1037,26 @@ const closeInteractModal = () => {
   selectedType.value = 'play'
   interactResult.value = null
   isInteracting.value = false
+}
+
+const openTaskModal = async () => {
+  showTaskModal.value = true
+  await store.fetchTasks()
+}
+
+const openExploreModal = async () => {
+  showExploreModal.value = true
+  showStartExplore.value = false
+  selectedPlace.value = null
+  selectedPetIds.value = []
+  await store.fetchExplorations()
+  await store.fetchExplorationPlaces()
+}
+
+const openStorageModal = async () => {
+  showStorageModal.value = true
+  storageTab.value = 'active'
+  await store.fetchStoredPets()
 }
 
 const claimTask = async (taskId) => {
@@ -2242,5 +2278,11 @@ h3 {
   font-weight: bold;
   color: var(--warning-color);
   border: 2px solid #ffc107;
+}
+
+.error-message {
+  color: #e53935 !important;
+  background: #ffebee !important;
+  border: 2px solid #e53935;
 }
 </style>
