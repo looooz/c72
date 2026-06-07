@@ -266,6 +266,22 @@ export const usePetStore = defineStore('pet', {
       return false
     },
 
+    async advanceDay() {
+      try {
+        const res = await axios.post('/api/advance-day')
+        if (res.data.success) {
+          this.player.coins = res.data.coins
+          await this.fetchPets()
+          await this.fetchDiary()
+          this.showMessage(res.data.message)
+          return true
+        }
+      } catch (e) {
+        this.showMessage(e.response?.data?.error || '操作失败')
+      }
+      return false
+    },
+
     async deletePet(petId) {
       try {
         await axios.delete(`/api/pets/${petId}`)

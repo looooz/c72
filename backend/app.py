@@ -187,6 +187,8 @@ def get_pet_emoji(pet):
         return base
 
 def get_pet_mood(pet):
+    if pet['stage'] == 'egg':
+        return {'emoji': '🥚', 'text': '孵化中'}
     if pet['health'] < 50:
         return {'emoji': '🤒', 'text': '生病'}
     elif pet['hunger'] < 30:
@@ -309,6 +311,9 @@ def feed_pet(pet_id):
     
     pet_dict = calculate_offline_stats(dict(pet))
     
+    if pet_dict['stage'] == 'egg':
+        return jsonify({'error': '宠物还在蛋里，耐心等待孵化吧！'}), 400
+    
     if item_id == 'medicine' and pet_dict['health'] >= 100:
         return jsonify({'error': '宠物很健康，不需要吃药'}), 400
     
@@ -345,6 +350,9 @@ def clean_pet(pet_id):
     
     pet_dict = calculate_offline_stats(dict(pet))
     
+    if pet_dict['stage'] == 'egg':
+        return jsonify({'error': '宠物还在蛋里，耐心等待孵化吧！'}), 400
+    
     if action == 'bath':
         pet_dict['cleanliness'] = min(100, pet_dict['cleanliness'] + 30)
         pet_dict['happiness'] = min(100, pet_dict['happiness'] + 10)
@@ -376,6 +384,9 @@ def play_with_pet(pet_id):
         return jsonify({'error': '宠物不存在'}), 404
     
     pet_dict = calculate_offline_stats(dict(pet))
+    
+    if pet_dict['stage'] == 'egg':
+        return jsonify({'error': '宠物还在蛋里，耐心等待孵化吧！'}), 400
     
     if pet_dict['energy'] < 10:
         return jsonify({'error': '宠物太累了，让它休息一下吧'}), 400
@@ -420,6 +431,10 @@ def sleep_pet(pet_id):
         return jsonify({'error': '宠物不存在'}), 404
     
     pet_dict = calculate_offline_stats(dict(pet))
+    
+    if pet_dict['stage'] == 'egg':
+        return jsonify({'error': '宠物还在蛋里，耐心等待孵化吧！'}), 400
+    
     pet_dict['is_sleeping'] = 1
     pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     save_pet(pet_dict)
@@ -440,6 +455,10 @@ def wake_pet(pet_id):
         return jsonify({'error': '宠物不存在'}), 404
     
     pet_dict = calculate_offline_stats(dict(pet))
+    
+    if pet_dict['stage'] == 'egg':
+        return jsonify({'error': '宠物还在蛋里，耐心等待孵化吧！'}), 400
+    
     pet_dict['is_sleeping'] = 0
     pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     save_pet(pet_dict)
@@ -458,6 +477,12 @@ def pet_pet(pet_id):
         return jsonify({'error': '宠物不存在'}), 404
     
     pet_dict = calculate_offline_stats(dict(pet))
+    
+    if pet_dict['stage'] == 'egg':
+        pet_dict['emoji'] = get_pet_emoji(pet_dict)
+        pet_dict['mood'] = get_pet_mood(pet_dict)
+        pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+        return jsonify({**pet_dict, 'message': '蛋晃了晃，好像有什么在里面... 🥚'})
     
     if pet_dict['happiness'] < 30:
         msg = f'{pet_dict["name"]} 不太想理你...'
@@ -537,6 +562,10 @@ def use_item():
         return jsonify({'error': '无效的物品'}), 400
     
     pet_dict = calculate_offline_stats(dict(pet))
+    
+    if pet_dict['stage'] == 'egg':
+        return jsonify({'error': '宠物还在蛋里，耐心等待孵化吧！'}), 400
+    
     effect = item['effect']
     for stat, value in effect.items():
         if stat in pet_dict:
@@ -623,6 +652,37 @@ def daily_checkin():
     db.commit()
     
     return jsonify({'success': True, 'reward': reward, 'coins': player['coins'] + reward})
+
+@app.route('/api/advance-day', methods=['POST'])
+def advance_day():
+    db = get_db()
+    pets = db.execute('SELECT * FROM pets').fetchall()
+    
+    for pet in pets:
+        pet_dict = dict(pet)
+        pet_dict['age'] += 1
+        pet_dict['hunger'] = max(0, pet_dict['hunger'] - 20)
+        pet_dict['cleanliness'] = max(0, pet_dict['cleanliness'] - 15)
+        pet_dict['happiness'] = max(0, pet_dict['happiness'] - 10)
+        pet_dict['energy'] = min(100, pet_dict['energy'] + 30)
+        
+        if pet_dict['hunger'] < 20 or pet_dict['cleanliness'] < 20 or pet_dict['happiness'] < 20:
+            pet_dict['health'] = max(0, pet_dict['health'] - 5)
+        
+        pet_dict = update_pet_stage(pet_dict)
+        pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        save_pet(pet_dict)
+    
+    coin_reward = random.randint(10, 30)
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    db.execute('UPDATE player SET coins = coins + ?', (coin_reward,))
+    db.commit()
+    
+    return jsonify({
+        'success': True,
+        'message': f'时间飞逝，一天过去了！获得 {coin_reward} 金币！',
+        'coins': player['coins'] + coin_reward
+    })
 
 @app.route('/api/pet-types', methods=['GET'])
 def get_pet_types():

@@ -5,9 +5,21 @@
         <span class="coin-icon">💰</span>
         <span class="coins">{{ store.player.coins }}</span>
       </div>
-      <button class="btn btn-warning" @click="store.dailyCheckin()">
-        📅 每日签到
-      </button>
+      <div class="top-buttons">
+        <button class="btn btn-warning" @click="store.dailyCheckin()">
+          📅 签到
+        </button>
+        <button class="btn btn-primary" @click="advanceDay">
+          ⏩ 快进一天
+        </button>
+        <button
+          class="btn btn-success"
+          @click="showGameModal = true"
+          :disabled="store.activePet?.stage === 'egg'"
+        >
+          🎮 小游戏
+        </button>
+      </div>
     </div>
 
     <div v-if="!store.activePet" class="no-pet card">
@@ -46,7 +58,10 @@
         
         <div class="pet-display" @click="petClick">
           <div class="mood-bubble" v-if="store.activePet.mood">
-            {{ store.activePet.mood.emoji }}
+            {{ store.activePet.stage === 'egg' ? '🥚✨' : store.activePet.mood.emoji }}
+          </div>
+          <div v-if="store.activePet.stage === 'egg'" class="hatch-hint">
+            点击蛋蛋加速孵化！剩余 {{ Math.max(0, (1 - store.activePet.age).toFixed(1)) }} 天
           </div>
           <div
             class="pet-emoji"
@@ -347,12 +362,55 @@
         <button class="btn" @click="showDecorModal = false">关闭</button>
       </div>
     </div>
+
+    <div v-if="showGameModal" class="modal-overlay" @click.self="closeGame">
+      <div class="modal-content game-modal">
+        <template v-if="!currentGame">
+          <h2>🎮 小游戏乐园</h2>
+          <p class="game-desc">和你的宠物一起玩游戏吧！赢了有金币奖励哦~</p>
+          <div class="game-list">
+            <div class="game-item card" @click="selectGame('gomoku')">
+              <span class="game-icon">⚫</span>
+              <span class="game-name">五子棋</span>
+              <span class="game-desc">五子连珠获胜</span>
+            </div>
+            <div class="game-item card" @click="selectGame('tictactoe')">
+              <span class="game-icon">⭕</span>
+              <span class="game-name">井字棋</span>
+              <span class="game-desc">经典三子棋</span>
+            </div>
+            <div class="game-item card" @click="selectGame('match')">
+              <span class="game-icon">🃏</span>
+              <span class="game-name">记忆翻牌</span>
+              <span class="game-desc">翻牌配对游戏</span>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="currentGame === 'gomoku'">
+          <GomokuGame @close="closeGame" @win="handleGameWin" />
+        </template>
+
+        <template v-else-if="currentGame === 'tictactoe'">
+          <TicTacToeGame @close="closeGame" @win="handleGameWin" />
+        </template>
+
+        <template v-else-if="currentGame === 'match'">
+          <MatchGame @close="closeGame" @win="handleGameWin" />
+        </template>
+
+        <button v-if="!currentGame" class="btn" @click="closeGame">关闭</button>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { usePetStore } from '../stores/petStore'
+import GomokuGame from '../components/GomokuGame.vue'
+import TicTacToeGame from '../components/TicTacToeGame.vue'
+import MatchGame from '../components/MatchGame.vue'
 
 const store = usePetStore()
 
@@ -363,6 +421,8 @@ const showShopModal = ref(false)
 const showInventoryModal = ref(false)
 const showDiaryModal = ref(false)
 const showDecorModal = ref(false)
+const showGameModal = ref(false)
+const currentGame = ref(null)
 const isPlaying = ref(false)
 
 let refreshInterval = null
@@ -468,6 +528,27 @@ const isBgOwned = (bgId) => {
 
 const changeBg = (bg) => {
   store.changeBackground(bg.id)
+}
+
+const advanceDay = () => {
+  store.advanceDay()
+}
+
+const selectGame = (game) => {
+  currentGame.value = game
+}
+
+const closeGame = () => {
+  currentGame.value = null
+  showGameModal.value = false
+}
+
+const handleGameWin = (reward = 20) => {
+  store.player.coins += reward
+  store.showMessage(`恭喜获胜！获得 ${reward} 金币！`)
+  if (store.activePet) {
+    store.activePet.happiness = Math.min(100, store.activePet.happiness + 10)
+  }
 }
 </script>
 
@@ -890,5 +971,97 @@ h3 {
 .modal-content > button {
   display: block;
   margin: 0 auto;
+}
+
+.top-buttons {
+  display: flex;
+  gap: 10px;
+}
+
+.hatch-hint {
+  position: absolute;
+  bottom: -30px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: white;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border: 2px solid var(--text-color);
+  font-size: 0.85em;
+  color: var(--text-color);
+  white-space: nowrap;
+}
+
+.game-modal {
+  max-width: 600px !important;
+  width: 95% !important;
+}
+
+.game-desc {
+  text-align: center;
+  color: #666;
+  margin-bottom: 20px;
+}
+
+.game-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 15px;
+  margin-bottom: 20px;
+}
+
+.game-item {
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  padding: 20px 15px;
+}
+
+.game-item:hover {
+  transform: translateY(-3px);
+  border-color: var(--primary-color);
+}
+
+.game-icon {
+  font-size: 2.5em;
+  display: block;
+  margin-bottom: 10px;
+}
+
+.game-name {
+  font-weight: bold;
+  color: var(--text-color);
+  display: block;
+  margin-bottom: 5px;
+}
+
+.game-item .game-desc {
+  font-size: 0.8em;
+  color: #999;
+  margin-bottom: 0;
+}
+
+@media (max-width: 600px) {
+  .top-buttons {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  
+  .top-buttons .btn {
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+  
+  .action-buttons {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  
+  .action-btn {
+    padding: 10px 5px;
+  }
+  
+  .btn-icon {
+    font-size: 1.5em;
+  }
 }
 </style>
