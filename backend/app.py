@@ -48,6 +48,24 @@ def close_connection(exception):
     if db is not None:
         db.close()
 
+DAILY_TASKS = [
+    {'id': 'feed_3', 'name': '喂养宠物3次', 'desc': '喂养任意宠物3次', 'type': 'daily', 'target': 3, 'reward_coins': 30, 'reward_item': None},
+    {'id': 'clean_2', 'name': '清洁宠物2次', 'desc': '清洁任意宠物2次', 'type': 'daily', 'target': 2, 'reward_coins': 25, 'reward_item': None},
+    {'id': 'play_2', 'name': '玩耍2次', 'desc': '和任意宠物玩耍2次', 'type': 'daily', 'target': 2, 'reward_coins': 25, 'reward_item': None},
+    {'id': 'checkin', 'name': '每日签到', 'desc': '完成每日签到', 'type': 'daily', 'target': 1, 'reward_coins': 20, 'reward_item': None},
+    {'id': 'feed_streak_3', 'name': '连续喂养', 'desc': '连续3天每天至少喂养1次', 'type': 'streak', 'target': 3, 'reward_coins': 50, 'reward_item': 'food_canned'},
+    {'id': 'play_game', 'name': '玩小游戏', 'desc': '完成一次小游戏', 'type': 'daily', 'target': 1, 'reward_coins': 20, 'reward_item': None},
+]
+
+EXPLORATION_PLACES = [
+    {'id': 'forest', 'name': '神秘森林', 'emoji': '🌲', 'duration': 60, 'min_level': 1, 'coin_reward': (10, 30), 'item_chance': 0.4},
+    {'id': 'mountain', 'name': '高山秘境', 'emoji': '⛰️', 'duration': 120, 'min_level': 3, 'coin_reward': (20, 50), 'item_chance': 0.5},
+    {'id': 'beach', 'name': '阳光海滩', 'emoji': '🏖️', 'duration': 90, 'min_level': 2, 'coin_reward': (15, 40), 'item_chance': 0.45},
+    {'id': 'cave', 'name': '幽暗洞穴', 'emoji': '🕳️', 'duration': 180, 'min_level': 5, 'coin_reward': (40, 80), 'item_chance': 0.6},
+]
+
+EXPLORATION_ITEMS = ['food_normal', 'food_canned', 'shampoo', 'toy_ball', 'medicine', 'candy']
+
 def init_db():
     with app.app_context():
         db = get_db()
@@ -57,6 +75,8 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             coins INTEGER DEFAULT 100,
             last_checkin TEXT,
+            feed_streak INTEGER DEFAULT 0,
+            last_feed_date TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )''')
         
@@ -74,9 +94,44 @@ def init_db():
             health INTEGER DEFAULT 100,
             is_sleeping INTEGER DEFAULT 0,
             is_active INTEGER DEFAULT 0,
+            is_stored INTEGER DEFAULT 0,
+            is_exploring INTEGER DEFAULT 0,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             last_updated TEXT DEFAULT CURRENT_TIMESTAMP,
             evolution_stage INTEGER DEFAULT 0
+        )''')
+        
+        cursor.execute('''CREATE TABLE IF NOT EXISTS tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            desc TEXT NOT NULL,
+            type TEXT NOT NULL,
+            target INTEGER NOT NULL,
+            progress INTEGER DEFAULT 0,
+            reward_coins INTEGER DEFAULT 0,
+            reward_item TEXT,
+            status TEXT DEFAULT 'active',
+            date TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )''')
+        
+        cursor.execute('''CREATE TABLE IF NOT EXISTS explorations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pet_ids TEXT NOT NULL,
+            place_id TEXT NOT NULL,
+            start_time TEXT NOT NULL,
+            end_time TEXT NOT NULL,
+            status TEXT DEFAULT 'ongoing',
+            reward_coins INTEGER DEFAULT 0,
+            reward_items TEXT DEFAULT '[]',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )''')
+        
+        cursor.execute('''CREATE TABLE IF NOT EXISTS stored_pets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pet_id INTEGER NOT NULL,
+            stored_at TEXT DEFAULT CURRENT_TIMESTAMP
         )''')
         
         cursor.execute('''CREATE TABLE IF NOT EXISTS inventory (
@@ -214,10 +269,11 @@ def save_pet(pet):
     db.execute('''UPDATE pets SET 
         name=?, type=?, color=?, stage=?, age=?, hunger=?, cleanliness=?, 
         happiness=?, energy=?, health=?, is_sleeping=?, is_active=?, 
-        last_updated=?, evolution_stage=? WHERE id=?''',
+        is_stored=?, is_exploring=?, last_updated=?, evolution_stage=? WHERE id=?''',
         (pet['name'], pet['type'], pet['color'], pet['stage'], pet['age'],
          pet['hunger'], pet['cleanliness'], pet['happiness'], pet['energy'],
          pet['health'], pet['is_sleeping'], pet['is_active'],
+         pet.get('is_stored', 0), pet.get('is_exploring', 0),
          pet['last_updated'], pet['evolution_stage'], pet['id']))
     db.commit()
 
@@ -332,6 +388,23 @@ def feed_pet(pet_id):
     }
     add_diary_entry(pet_id, 'feed', messages.get(item_id, f'{pet_dict["name"]} 吃东西了！'))
     
+    update_task_progress('feed')
+    
+    today = datetime.now().strftime('%Y-%m-%d')
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    if player['last_feed_date'] != today:
+        new_streak = (player['feed_streak'] or 0) + 1
+        db.execute('UPDATE player SET feed_streak = ?, last_feed_date = ?', (new_streak, today))
+        
+        streak_task = db.execute('SELECT * FROM tasks WHERE task_id = ? AND date = ?',
+                                ('feed_streak_3', today)).fetchone()
+        if streak_task and streak_task['status'] == 'active':
+            new_progress = min(new_streak, streak_task['target'])
+            status = 'completed' if new_progress >= streak_task['target'] else 'active'
+            db.execute('UPDATE tasks SET progress = ?, status = ? WHERE id = ?',
+                      (new_progress, status, streak_task['id']))
+        db.commit()
+    
     pet_dict['emoji'] = get_pet_emoji(pet_dict)
     pet_dict['mood'] = get_pet_mood(pet_dict)
     pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
@@ -366,6 +439,7 @@ def clean_pet(pet_id):
     save_pet(pet_dict)
     
     add_diary_entry(pet_id, 'clean', msg)
+    update_task_progress('clean')
     
     pet_dict['emoji'] = get_pet_emoji(pet_dict)
     pet_dict['mood'] = get_pet_mood(pet_dict)
@@ -416,6 +490,7 @@ def play_with_pet(pet_id):
     save_pet(pet_dict)
     
     add_diary_entry(pet_id, 'play', messages.get(game, f'{pet_dict["name"]} 玩得很开心！'))
+    update_task_progress('play')
     
     pet_dict['emoji'] = get_pet_emoji(pet_dict)
     pet_dict['mood'] = get_pet_mood(pet_dict)
@@ -651,6 +726,8 @@ def daily_checkin():
     db.execute('UPDATE player SET coins = coins + ?, last_checkin = ?', (reward, today))
     db.commit()
     
+    update_task_progress('checkin')
+    
     return jsonify({'success': True, 'reward': reward, 'coins': player['coins'] + reward})
 
 @app.route('/api/advance-day', methods=['POST'])
@@ -757,22 +834,330 @@ def interact_pets(pet_id):
 def get_interaction_types():
     return jsonify(INTERACTION_TYPES)
 
-@app.route('/api/pets/<int:pet_id>', methods=['DELETE'])
-def delete_pet(pet_id):
+def update_task_progress(task_type, increment=1):
+    with app.app_context():
+        db = get_db()
+        today = datetime.now().strftime('%Y-%m-%d')
+        
+        task_map = {
+            'feed': 'feed_3',
+            'clean': 'clean_2',
+            'play': 'play_2',
+            'checkin': 'checkin',
+            'game': 'play_game'
+        }
+        
+        target_id = task_map.get(task_type)
+        if not target_id:
+            return
+        
+        task = db.execute('SELECT * FROM tasks WHERE task_id = ? AND date = ? AND status = ?',
+                         (target_id, today, 'active')).fetchone()
+        
+        if task:
+            new_progress = task['progress'] + increment
+            status = 'completed' if new_progress >= task['target'] else 'active'
+            db.execute('UPDATE tasks SET progress = ?, status = ? WHERE id = ?',
+                      (new_progress, status, task['id']))
+            db.commit()
+
+def generate_daily_tasks():
+    with app.app_context():
+        db = get_db()
+        today = datetime.now().strftime('%Y-%m-%d')
+        
+        existing = db.execute('SELECT COUNT(*) FROM tasks WHERE date = ?', (today,)).fetchone()[0]
+        if existing > 0:
+            return
+        
+        daily_pool = [t for t in DAILY_TASKS if t['type'] == 'daily']
+        selected = random.sample(daily_pool, min(3, len(daily_pool)))
+        
+        for t in selected:
+            db.execute('''INSERT INTO tasks (task_id, name, desc, type, target, reward_coins, reward_item, date)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+                      (t['id'], t['name'], t['desc'], t['type'], t['target'],
+                       t['reward_coins'], t['reward_item'], today))
+        
+        streak_task = next((t for t in DAILY_TASKS if t['id'] == 'feed_streak_3'), None)
+        if streak_task:
+            db.execute('''INSERT INTO tasks (task_id, name, desc, type, target, reward_coins, reward_item, date)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+                      (streak_task['id'], streak_task['name'], streak_task['desc'],
+                       streak_task['type'], streak_task['target'],
+                       streak_task['reward_coins'], streak_task['reward_item'], today))
+        
+        db.commit()
+
+@app.route('/api/tasks', methods=['GET'])
+def get_tasks():
+    generate_daily_tasks()
+    db = get_db()
+    today = datetime.now().strftime('%Y-%m-%d')
+    tasks = db.execute('SELECT * FROM tasks WHERE date = ? ORDER BY created_at DESC', (today,)).fetchall()
+    return jsonify([dict(t) for t in tasks])
+
+@app.route('/api/tasks/<int:task_id>/claim', methods=['POST'])
+def claim_task_reward(task_id):
+    db = get_db()
+    task = db.execute('SELECT * FROM tasks WHERE id = ?', (task_id,)).fetchone()
+    if not task:
+        return jsonify({'error': '任务不存在'}), 404
+    if task['status'] != 'completed':
+        return jsonify({'error': '任务尚未完成'}), 400
+    if task['status'] == 'claimed':
+        return jsonify({'error': '奖励已领取'}), 400
+    
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    coins = player['coins'] + task['reward_coins']
+    db.execute('UPDATE player SET coins = ?', (coins,))
+    
+    if task['reward_item']:
+        inv = db.execute('SELECT * FROM inventory WHERE item_id = ?', (task['reward_item'],)).fetchone()
+        if inv:
+            db.execute('UPDATE inventory SET quantity = quantity + 1 WHERE item_id = ?', (task['reward_item'],))
+        else:
+            db.execute('INSERT INTO inventory (item_id, quantity) VALUES (?, 1)', (task['reward_item'],))
+    
+    db.execute('UPDATE tasks SET status = ? WHERE id = ?', ('claimed', task_id))
+    db.commit()
+    
+    return jsonify({
+        'success': True,
+        'coins': coins,
+        'reward_coins': task['reward_coins'],
+        'reward_item': task['reward_item']
+    })
+
+@app.route('/api/exploration/places', methods=['GET'])
+def get_exploration_places():
+    return jsonify(EXPLORATION_PLACES)
+
+@app.route('/api/explorations', methods=['GET'])
+def get_explorations():
+    db = get_db()
+    now = datetime.now()
+    
+    explorations = db.execute('SELECT * FROM explorations ORDER BY created_at DESC LIMIT 10').fetchall()
+    result = []
+    for exp in explorations:
+        exp_dict = dict(exp)
+        pet_ids = json.loads(exp_dict['pet_ids'])
+        pets = []
+        for pid in pet_ids:
+            pet = db.execute('SELECT * FROM pets WHERE id = ?', (pid,)).fetchone()
+            if pet:
+                pet_dict = dict(pet)
+                pet_dict['emoji'] = get_pet_emoji(pet_dict)
+                pets.append({'id': pet_dict['id'], 'name': pet_dict['name'], 'emoji': pet_dict['emoji']})
+        exp_dict['pets'] = pets
+        exp_dict['reward_items'] = json.loads(exp_dict['reward_items'])
+        
+        end_time = datetime.strptime(exp_dict['end_time'], '%Y-%m-%d %H:%M:%S')
+        if now >= end_time and exp_dict['status'] == 'ongoing':
+            exp_dict['can_claim'] = True
+        else:
+            exp_dict['can_claim'] = False
+        
+        place = next((p for p in EXPLORATION_PLACES if p['id'] == exp_dict['place_id']), None)
+        if place:
+            exp_dict['place_name'] = place['name']
+            exp_dict['place_emoji'] = place['emoji']
+        
+        result.append(exp_dict)
+    
+    return jsonify(result)
+
+@app.route('/api/exploration/start', methods=['POST'])
+def start_exploration():
+    data = request.json
+    pet_ids = data.get('pet_ids', [])
+    place_id = data.get('place_id')
+    
+    if not pet_ids or len(pet_ids) == 0:
+        return jsonify({'error': '请选择至少一只宠物'}), 400
+    if len(pet_ids) > 3:
+        return jsonify({'error': '最多3只宠物组队'}), 400
+    
+    place = next((p for p in EXPLORATION_PLACES if p['id'] == place_id), None)
+    if not place:
+        return jsonify({'error': '无效的探险地点'}), 400
+    
+    db = get_db()
+    
+    for pid in pet_ids:
+        pet = db.execute('SELECT * FROM pets WHERE id = ?', (pid,)).fetchone()
+        if not pet:
+            return jsonify({'error': '宠物不存在'}), 404
+        pet_dict = calculate_offline_stats(dict(pet))
+        if pet_dict['stage'] == 'egg':
+            return jsonify({'error': '还没孵化的宠物不能探险'}), 400
+        if pet_dict['is_exploring']:
+            return jsonify({'error': f'{pet_dict["name"]} 正在探险中'}), 400
+        if pet_dict['energy'] < 30:
+            return jsonify({'error': f'{pet_dict["name"]} 精力不足，需要休息'}), 400
+        if pet_dict['is_stored']:
+            return jsonify({'error': f'{pet_dict["name"]} 正在寄存中'}), 400
+    
+    start_time = datetime.now()
+    end_time = start_time + timedelta(minutes=place['duration'])
+    
+    cursor = db.execute('''INSERT INTO explorations (pet_ids, place_id, start_time, end_time)
+                          VALUES (?, ?, ?, ?)''',
+                       (json.dumps(pet_ids), place_id,
+                        start_time.strftime('%Y-%m-%d %H:%M:%S'),
+                        end_time.strftime('%Y-%m-%d %H:%M:%S')))
+    
+    for pid in pet_ids:
+        db.execute('UPDATE pets SET is_exploring = 1 WHERE id = ?', (pid,))
+        pet = db.execute('SELECT * FROM pets WHERE id = ?', (pid,)).fetchone()
+        add_diary_entry(pid, 'exploration', f'{pet["name"]} 出发去{place["name"]}探险了！')
+    
+    db.commit()
+    
+    return jsonify({
+        'success': True,
+        'exploration_id': cursor.lastrowid,
+        'end_time': end_time.strftime('%Y-%m-%d %H:%M:%S')
+    })
+
+@app.route('/api/exploration/<int:exp_id>/claim', methods=['POST'])
+def claim_exploration(exp_id):
+    db = get_db()
+    exp = db.execute('SELECT * FROM explorations WHERE id = ?', (exp_id,)).fetchone()
+    if not exp:
+        return jsonify({'error': '探险记录不存在'}), 404
+    if exp['status'] != 'ongoing':
+        return jsonify({'error': '奖励已领取'}), 400
+    
+    now = datetime.now()
+    end_time = datetime.strptime(exp['end_time'], '%Y-%m-%d %H:%M:%S')
+    if now < end_time:
+        return jsonify({'error': '探险还未结束'}), 400
+    
+    place = next((p for p in EXPLORATION_PLACES if p['id'] == exp['place_id']), None)
+    coin_reward = random.randint(place['coin_reward'][0], place['coin_reward'][1])
+    
+    reward_items = []
+    pet_ids = json.loads(exp['pet_ids'])
+    for _ in pet_ids:
+        if random.random() < place['item_chance']:
+            reward_items.append(random.choice(EXPLORATION_ITEMS))
+    
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    new_coins = player['coins'] + coin_reward
+    db.execute('UPDATE player SET coins = ?', (new_coins,))
+    
+    for item_id in reward_items:
+        inv = db.execute('SELECT * FROM inventory WHERE item_id = ?', (item_id,)).fetchone()
+        if inv:
+            db.execute('UPDATE inventory SET quantity = quantity + 1 WHERE item_id = ?', (item_id,))
+        else:
+            db.execute('INSERT INTO inventory (item_id, quantity) VALUES (?, 1)', (item_id,))
+    
+    for pid in pet_ids:
+        db.execute('UPDATE pets SET is_exploring = 0 WHERE id = ?', (pid,))
+        pet = db.execute('SELECT * FROM pets WHERE id = ?', (pid,)).fetchone()
+        pet_dict = calculate_offline_stats(dict(pet))
+        pet_dict['energy'] = max(0, pet_dict['energy'] - 20)
+        pet_dict['happiness'] = min(100, pet_dict['happiness'] + 10)
+        pet_dict['last_updated'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        save_pet(pet_dict)
+        add_diary_entry(pid, 'exploration', f'{pet_dict["name"]} 探险回来啦！带回了宝物~')
+    
+    db.execute('''UPDATE explorations SET status = 'completed', reward_coins = ?, reward_items = ?
+                  WHERE id = ?''',
+               (coin_reward, json.dumps(reward_items), exp_id))
+    db.commit()
+    
+    return jsonify({
+        'success': True,
+        'coins': new_coins,
+        'reward_coins': coin_reward,
+        'reward_items': reward_items
+    })
+
+@app.route('/api/pets/stored', methods=['GET'])
+def get_stored_pets():
+    db = get_db()
+    stored = db.execute('SELECT * FROM stored_pets').fetchall()
+    result = []
+    for s in stored:
+        pet = db.execute('SELECT * FROM pets WHERE id = ?', (s['pet_id'],)).fetchone()
+        if pet:
+            pet_dict = calculate_offline_stats(dict(pet))
+            pet_dict = update_pet_stage(pet_dict)
+            pet_dict['emoji'] = get_pet_emoji(pet_dict)
+            pet_dict['mood'] = get_pet_mood(pet_dict)
+            pet_dict['stage_name'] = get_stage_name(pet_dict['stage'])
+            pet_dict['stored_at'] = s['stored_at']
+            result.append(pet_dict)
+    return jsonify(result)
+
+@app.route('/api/pets/<int:pet_id>/store', methods=['POST'])
+def store_pet(pet_id):
     db = get_db()
     pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
     if not pet:
         return jsonify({'error': '宠物不存在'}), 404
+    if pet['is_stored']:
+        return jsonify({'error': '宠物已在寄存中'}), 400
+    if pet['is_exploring']:
+        return jsonify({'error': '宠物正在探险中，无法寄存'}), 400
     
-    db.execute('DELETE FROM pets WHERE id = ?', (pet_id,))
-    db.execute('DELETE FROM diary WHERE pet_id = ?', (pet_id,))
+    db.execute('UPDATE pets SET is_stored = 1, is_active = 0 WHERE id = ?', (pet_id,))
+    db.execute('INSERT INTO stored_pets (pet_id) VALUES (?)', (pet_id,))
     
-    remaining = db.execute('SELECT * FROM pets').fetchall()
+    remaining = db.execute('SELECT * FROM pets WHERE is_stored = 0 AND is_exploring = 0').fetchall()
     if remaining:
         db.execute('UPDATE pets SET is_active = 1 WHERE id = ?', (remaining[0]['id'],))
     
+    add_diary_entry(pet_id, 'store', f'{pet["name"]} 被寄存起来了...')
     db.commit()
     return jsonify({'success': True})
+
+@app.route('/api/pets/<int:pet_id>/take-back', methods=['POST'])
+def take_back_pet(pet_id):
+    db = get_db()
+    stored = db.execute('SELECT * FROM stored_pets WHERE pet_id = ?', (pet_id,)).fetchone()
+    if not stored:
+        return jsonify({'error': '该宠物不在寄存中'}), 404
+    
+    count = db.execute('SELECT COUNT(*) FROM pets WHERE is_stored = 0 AND is_exploring = 0').fetchone()[0]
+    if count >= 3:
+        return jsonify({'error': '随身携带的宠物已达上限(3只)'}), 400
+    
+    db.execute('UPDATE pets SET is_stored = 0 WHERE id = ?', (pet_id,))
+    db.execute('DELETE FROM stored_pets WHERE pet_id = ?', (pet_id,))
+    
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    add_diary_entry(pet_id, 'store', f'{pet["name"]} 回到了你的身边！')
+    db.commit()
+    return jsonify({'success': True})
+
+@app.route('/api/pets/<int:pet_id>/give-away', methods=['POST'])
+def give_away_pet(pet_id):
+    db = get_db()
+    pet = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    if not pet:
+        return jsonify({'error': '宠物不存在'}), 404
+    if pet['is_exploring']:
+        return jsonify({'error': '宠物正在探险中'}), 400
+    
+    db.execute('DELETE FROM stored_pets WHERE pet_id = ?', (pet_id,))
+    db.execute('DELETE FROM pets WHERE id = ?', (pet_id,))
+    db.execute('DELETE FROM diary WHERE pet_id = ?', (pet_id,))
+    
+    remaining = db.execute('SELECT * FROM pets WHERE is_stored = 0 AND is_exploring = 0').fetchall()
+    if remaining:
+        db.execute('UPDATE pets SET is_active = 1 WHERE id = ?', (remaining[0]['id'],))
+    
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    bonus_coins = 30
+    db.execute('UPDATE player SET coins = coins + ?', (bonus_coins,))
+    
+    db.commit()
+    return jsonify({'success': True, 'coins': player['coins'] + bonus_coins, 'bonus': bonus_coins})
 
 if __name__ == '__main__':
     init_db()

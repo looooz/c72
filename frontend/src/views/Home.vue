@@ -200,6 +200,18 @@
           <span class="btn-icon">🤝</span>
           <span>互动</span>
         </button>
+        <button class="action-btn" @click="showTaskModal = true">
+          <span class="btn-icon">📋</span>
+          <span>任务</span>
+        </button>
+        <button class="action-btn" @click="showExploreModal = true">
+          <span class="btn-icon">🗺️</span>
+          <span>探险</span>
+        </button>
+        <button class="action-btn" @click="showStorageModal = true">
+          <span class="btn-icon">📦</span>
+          <span>寄存</span>
+        </button>
       </div>
     </div>
 
@@ -462,6 +474,252 @@
       </div>
     </div>
 
+    <div v-if="showTaskModal" class="modal-overlay" @click.self="showTaskModal = false">
+      <div class="modal-content task-modal">
+        <h2>📋 每日任务</h2>
+        <p class="task-desc">完成任务获取丰厚奖励！</p>
+        <div v-if="store.tasks.length === 0" class="empty-tasks">
+          暂无任务...
+        </div>
+        <div v-else class="task-list">
+          <div
+            v-for="task in store.tasks"
+            :key="task.id"
+            class="task-item card"
+            :class="{ completed: task.status === 'completed', claimed: task.status === 'claimed' }"
+          >
+            <div class="task-info">
+              <span class="task-name">{{ task.name }}</span>
+              <span class="task-desc-text">{{ task.desc }}</span>
+              <div class="task-progress">
+                <div class="progress-bar">
+                  <div
+                    class="progress-fill"
+                    :style="{ width: Math.min(100, (task.progress / task.target) * 100) + '%' }"
+                  ></div>
+                </div>
+                <span class="progress-text">{{ task.progress }}/{{ task.target }}</span>
+              </div>
+              <div class="task-reward">
+                <span>奖励: 💰{{ task.reward_coins }}</span>
+                <span v-if="task.reward_item"> + 🎁物品</span>
+              </div>
+            </div>
+            <button
+              v-if="task.status === 'completed'"
+              class="btn btn-success"
+              @click="claimTask(task.id)"
+            >
+              领取奖励
+            </button>
+            <span v-else-if="task.status === 'claimed'" class="claimed-tag">已领取</span>
+            <span v-else class="progress-tag">进行中</span>
+          </div>
+        </div>
+        <button class="btn" @click="showTaskModal = false">关闭</button>
+      </div>
+    </div>
+
+    <div v-if="showExploreModal" class="modal-overlay" @click.self="showExploreModal = false">
+      <div class="modal-content explore-modal">
+        <h2>🗺️ 宠物探险</h2>
+        <p class="explore-desc">让宠物去探险，带回金币和宝物！</p>
+
+        <div v-if="!showStartExplore" class="explore-records">
+          <h3>探险记录</h3>
+          <div v-if="store.explorations.length === 0" class="empty-explore">
+            还没有探险记录...
+          </div>
+          <div v-else class="explore-list">
+            <div
+              v-for="exp in store.explorations"
+              :key="exp.id"
+              class="explore-item card"
+            >
+              <div class="explore-header">
+                <span class="explore-place">{{ exp.place_emoji }} {{ exp.place_name }}</span>
+                <span class="explore-status">
+                  <span v-if="exp.status === 'completed'" class="status-completed">已完成</span>
+                  <span v-else-if="exp.can_claim" class="status-can-claim">可领取</span>
+                  <span v-else class="status-ongoing">探险中...</span>
+                </span>
+              </div>
+              <div class="explore-pets">
+                <span v-for="p in exp.pets" :key="p.id" class="explore-pet">
+                  {{ p.emoji }} {{ p.name }}
+                </span>
+              </div>
+              <div v-if="exp.status === 'completed'" class="explore-rewards">
+                <span>💰 {{ exp.reward_coins }} 金币</span>
+                <span v-if="exp.reward_items?.length">
+                  🎁 {{ exp.reward_items.length }} 个物品
+                </span>
+              </div>
+              <button
+                v-if="exp.can_claim"
+                class="btn btn-success"
+                @click="claimExp(exp.id)"
+              >
+                领取奖励
+              </button>
+            </div>
+          </div>
+          <button class="btn btn-primary" @click="showStartExplore = true">
+            ✨ 开始新探险
+          </button>
+        </div>
+
+        <div v-else class="start-explore">
+          <h3>选择探险地点</h3>
+          <div class="place-list">
+            <div
+              v-for="place in store.explorationPlaces"
+              :key="place.id"
+              class="place-item card"
+              :class="{ selected: selectedPlace === place.id }"
+              @click="selectedPlace = place.id"
+            >
+              <span class="place-emoji">{{ place.emoji }}</span>
+              <span class="place-name">{{ place.name }}</span>
+              <span class="place-time">⏱️ {{ place.duration }}秒</span>
+            </div>
+          </div>
+
+          <h3 style="margin-top: 20px">选择宠物(1-3只)</h3>
+          <div class="pet-select-list">
+            <div
+              v-for="pet in availablePetsForExplore"
+              :key="pet.id"
+              class="pet-select-item card"
+              :class="{ selected: selectedPetIds.includes(pet.id), disabled: pet.energy < 30 }"
+              @click="togglePetSelection(pet.id, pet.energy)"
+            >
+              <span class="pet-select-emoji">{{ pet.emoji }}</span>
+              <span class="pet-select-name">{{ pet.name }}</span>
+              <span class="pet-select-energy">⚡{{ Math.round(pet.energy) }}</span>
+            </div>
+          </div>
+
+          <div class="explore-actions">
+            <button
+              class="btn btn-primary"
+              @click="startExplore"
+              :disabled="!selectedPlace || selectedPetIds.length === 0"
+            >
+              🚀 出发探险
+            </button>
+            <button class="btn" @click="showStartExplore = false">返回</button>
+          </div>
+        </div>
+
+        <button v-if="!showStartExplore" class="btn" @click="showExploreModal = false">关闭</button>
+      </div>
+    </div>
+
+    <div v-if="showStorageModal" class="modal-overlay" @click.self="showStorageModal = false">
+      <div class="modal-content storage-modal">
+        <h2>📦 宠物寄存</h2>
+        <p class="storage-desc">寄存宠物可以为新宠物腾出位置，随时可以取回！</p>
+
+        <div class="storage-tabs">
+          <button
+            class="tab-btn"
+            :class="{ active: storageTab === 'active' }"
+            @click="storageTab = 'active'"
+          >
+            身边的宠物 ({{ store.pets.length }})
+          </button>
+          <button
+            class="tab-btn"
+            :class="{ active: storageTab === 'stored' }"
+            @click="storageTab = 'stored'"
+          >
+            寄存的宠物 ({{ store.storedPets.length }})
+          </button>
+        </div>
+
+        <div v-if="storageTab === 'active'" class="storage-pet-list">
+          <div v-if="store.pets.length === 0" class="empty-storage">
+            身边还没有宠物...
+          </div>
+          <div
+            v-for="pet in store.pets"
+            :key="pet.id"
+            class="storage-pet-item card"
+          >
+            <span class="storage-pet-emoji">{{ pet.emoji }}</span>
+            <div class="storage-pet-info">
+              <span class="storage-pet-name">{{ pet.name }}</span>
+              <span class="storage-pet-stage">{{ pet.stage_name }}</span>
+            </div>
+            <button
+              class="btn btn-warning"
+              @click="confirmStore(pet)"
+              :disabled="pet.is_exploring"
+            >
+              寄存
+            </button>
+            <button
+              class="btn btn-danger"
+              @click="confirmGiveAway(pet)"
+            >
+              送人
+            </button>
+          </div>
+        </div>
+
+        <div v-else class="storage-pet-list">
+          <div v-if="store.storedPets.length === 0" class="empty-storage">
+            还没有寄存的宠物...
+          </div>
+          <div
+            v-for="pet in store.storedPets"
+            :key="pet.id"
+            class="storage-pet-item card"
+          >
+            <span class="storage-pet-emoji">{{ pet.emoji }}</span>
+            <div class="storage-pet-info">
+              <span class="storage-pet-name">{{ pet.name }}</span>
+              <span class="storage-pet-stage">{{ pet.stage_name }}</span>
+            </div>
+            <button
+              class="btn btn-success"
+              @click="takeBackPet(pet.id)"
+              :disabled="store.pets.length >= 3"
+            >
+              取回
+            </button>
+          </div>
+        </div>
+
+        <button class="btn" @click="showStorageModal = false">关闭</button>
+      </div>
+    </div>
+
+    <div v-if="showStoreConfirmModal" class="modal-overlay" @click.self="showStoreConfirmModal = false">
+      <div class="modal-content delete-modal">
+        <h3>📦 确认寄存宠物？</h3>
+        <p>你确定要将 <strong>{{ petToStore?.name }}</strong> 寄存吗？</p>
+        <p class="warning">寄存后可以随时取回宠物！</p>
+        <div class="delete-actions">
+          <button class="btn btn-warning" @click="doStore">确认寄存</button>
+          <button class="btn" @click="showStoreConfirmModal = false">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showGiveAwayModal" class="modal-overlay" @click.self="showGiveAwayModal = false">
+      <div class="modal-content delete-modal">
+        <h3>🎁 确认赠送宠物？</h3>
+        <p>你确定要将 <strong>{{ petToGiveAway?.name }}</strong> 送给别人吗？</p>
+        <p class="warning">赠送后可获得 30 金币感谢金，但宠物将永远离开！</p>
+        <div class="delete-actions">
+          <button class="btn btn-danger" @click="doGiveAway">确认赠送</button>
+          <button class="btn" @click="showGiveAwayModal = false">取消</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showDeleteModal" class="modal-overlay" @click.self="showDeleteModal = false">
       <div class="modal-content delete-modal">
         <h3>⚠️ 确认放生宠物？</h3>
@@ -506,6 +764,19 @@ const interactionTypes = ref([
   { id: 'chat', name: '聊天谈心 💬' }
 ])
 const isPlaying = ref(false)
+
+const showTaskModal = ref(false)
+const showExploreModal = ref(false)
+const showStorageModal = ref(false)
+const showStoreConfirmModal = ref(false)
+const showGiveAwayModal = ref(false)
+const petToStore = ref(null)
+const petToGiveAway = ref(null)
+const storageTab = ref('active')
+
+const showStartExplore = ref(false)
+const selectedPlace = ref(null)
+const selectedPetIds = ref([])
 
 let refreshInterval = null
 
@@ -636,6 +907,7 @@ const handleGameWin = (reward = 20) => {
   if (store.activePet) {
     store.activePet.happiness = Math.min(100, store.activePet.happiness + 10)
   }
+  store.fetchTasks()
 }
 
 const confirmDelete = (pet) => {
@@ -659,6 +931,70 @@ const doInteract = async () => {
     showInteractModal.value = false
     selectedTarget.value = null
     selectedType.value = 'play'
+  }
+}
+
+const claimTask = async (taskId) => {
+  await store.claimTask(taskId)
+}
+
+const availablePetsForExplore = computed(() => {
+  return store.pets.filter(p => p.stage !== 'egg' && !p.is_exploring)
+})
+
+const togglePetSelection = (petId, energy) => {
+  if (energy < 30) return
+  const idx = selectedPetIds.value.indexOf(petId)
+  if (idx >= 0) {
+    selectedPetIds.value.splice(idx, 1)
+  } else if (selectedPetIds.value.length < 3) {
+    selectedPetIds.value.push(petId)
+  }
+}
+
+const startExplore = async () => {
+  if (!selectedPlace.value || selectedPetIds.value.length === 0) return
+  const success = await store.startExploration(selectedPetIds.value, selectedPlace.value)
+  if (success) {
+    showStartExplore.value = false
+    selectedPlace.value = null
+    selectedPetIds.value = []
+  }
+}
+
+const claimExp = async (expId) => {
+  await store.claimExploration(expId)
+}
+
+const confirmStore = (pet) => {
+  petToStore.value = pet
+  showStoreConfirmModal.value = true
+}
+
+const doStore = async () => {
+  if (!petToStore.value) return
+  const success = await store.storePet(petToStore.value.id)
+  if (success) {
+    showStoreConfirmModal.value = false
+    petToStore.value = null
+  }
+}
+
+const takeBackPet = async (petId) => {
+  await store.takeBackPet(petId)
+}
+
+const confirmGiveAway = (pet) => {
+  petToGiveAway.value = pet
+  showGiveAwayModal.value = true
+}
+
+const doGiveAway = async () => {
+  if (!petToGiveAway.value) return
+  const success = await store.giveAwayPet(petToGiveAway.value.id)
+  if (success) {
+    showGiveAwayModal.value = false
+    petToGiveAway.value = null
   }
 }
 </script>
@@ -1341,5 +1677,343 @@ h3 {
   .tab-delete {
     opacity: 1;
   }
+}
+
+.task-modal,
+.explore-modal,
+.storage-modal {
+  max-width: 600px !important;
+  width: 95% !important;
+}
+
+.task-desc,
+.explore-desc,
+.storage-desc {
+  text-align: center;
+  color: #666;
+  margin-bottom: 20px;
+}
+
+.empty-tasks,
+.empty-explore,
+.empty-storage {
+  text-align: center;
+  padding: 40px;
+  color: #999;
+}
+
+.task-list {
+  max-height: 400px;
+  overflow-y: auto;
+  margin-bottom: 20px;
+}
+
+.task-item {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 15px;
+  margin-bottom: 10px;
+}
+
+.task-item.completed {
+  border-color: var(--success-color);
+  background: #e8f5e9;
+}
+
+.task-item.claimed {
+  opacity: 0.7;
+  background: #f5f5f5;
+}
+
+.task-info {
+  flex: 1;
+}
+
+.task-name {
+  font-weight: bold;
+  color: var(--text-color);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.task-desc-text {
+  color: #666;
+  font-size: 0.9em;
+  display: block;
+  margin-bottom: 8px;
+}
+
+.task-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.progress-bar {
+  flex: 1;
+  height: 10px;
+  background: #e0e0e0;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--primary-color);
+  border-radius: 5px;
+  transition: width 0.3s;
+}
+
+.progress-text {
+  font-size: 0.85em;
+  color: #666;
+  min-width: 50px;
+  text-align: right;
+}
+
+.task-reward {
+  font-size: 0.9em;
+  color: var(--warning-color);
+  font-weight: bold;
+}
+
+.claimed-tag {
+  color: #999;
+  font-weight: bold;
+}
+
+.progress-tag {
+  color: var(--warning-color);
+  font-weight: bold;
+}
+
+.explore-records {
+  margin-bottom: 20px;
+}
+
+.explore-list {
+  max-height: 300px;
+  overflow-y: auto;
+  margin-bottom: 20px;
+}
+
+.explore-item {
+  padding: 15px;
+  margin-bottom: 10px;
+}
+
+.explore-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.explore-place {
+  font-weight: bold;
+  color: var(--text-color);
+  font-size: 1.1em;
+}
+
+.explore-status {
+  font-size: 0.9em;
+}
+
+.status-completed {
+  color: var(--success-color);
+  font-weight: bold;
+}
+
+.status-can-claim {
+  color: var(--warning-color);
+  font-weight: bold;
+  animation: pulse 1s infinite;
+}
+
+.status-ongoing {
+  color: var(--primary-color);
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+.explore-pets {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.explore-pet {
+  background: #f0f0f0;
+  padding: 4px 8px;
+  border-radius: 10px;
+  font-size: 0.9em;
+}
+
+.explore-rewards {
+  display: flex;
+  gap: 15px;
+  margin-bottom: 10px;
+  color: var(--warning-color);
+  font-weight: bold;
+}
+
+.place-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin-bottom: 15px;
+}
+
+.place-item {
+  text-align: center;
+  padding: 15px 10px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.place-item:hover {
+  transform: translateY(-2px);
+}
+
+.place-item.selected {
+  border-color: var(--primary-color);
+  background: #e3f2fd;
+}
+
+.place-emoji {
+  font-size: 2.5em;
+  display: block;
+  margin-bottom: 5px;
+}
+
+.place-name {
+  font-weight: bold;
+  color: var(--text-color);
+  display: block;
+  margin-bottom: 3px;
+}
+
+.place-time {
+  font-size: 0.85em;
+  color: #666;
+}
+
+.pet-select-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.pet-select-item {
+  text-align: center;
+  padding: 15px 10px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.pet-select-item:hover:not(.disabled) {
+  transform: translateY(-2px);
+}
+
+.pet-select-item.selected {
+  border-color: var(--primary-color);
+  background: #e3f2fd;
+}
+
+.pet-select-item.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pet-select-emoji {
+  font-size: 2em;
+  display: block;
+  margin-bottom: 5px;
+}
+
+.pet-select-name {
+  font-weight: bold;
+  color: var(--text-color);
+  display: block;
+  margin-bottom: 3px;
+}
+
+.pet-select-energy {
+  font-size: 0.85em;
+  color: #666;
+}
+
+.explore-actions {
+  display: flex;
+  gap: 15px;
+  justify-content: center;
+}
+
+.storage-tabs {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+  justify-content: center;
+}
+
+.tab-btn {
+  padding: 8px 16px;
+  border: 2px solid var(--text-color);
+  background: var(--card-bg);
+  border-radius: 10px;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: bold;
+  color: var(--text-color);
+}
+
+.tab-btn.active {
+  background: var(--primary-color);
+  color: white;
+}
+
+.storage-pet-list {
+  max-height: 350px;
+  overflow-y: auto;
+  margin-bottom: 20px;
+}
+
+.storage-pet-item {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 12px 15px;
+  margin-bottom: 10px;
+}
+
+.storage-pet-emoji {
+  font-size: 2em;
+}
+
+.storage-pet-info {
+  flex: 1;
+}
+
+.storage-pet-name {
+  font-weight: bold;
+  color: var(--text-color);
+  display: block;
+}
+
+.storage-pet-stage {
+  font-size: 0.85em;
+  color: #666;
+}
+
+.storage-pet-item .btn {
+  padding: 6px 12px;
+  font-size: 0.9em;
 }
 </style>

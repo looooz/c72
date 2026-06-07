@@ -12,6 +12,10 @@ export const usePetStore = defineStore('pet', {
     backgrounds: [],
     petTypes: {},
     shopItems: {},
+    tasks: [],
+    explorations: [],
+    explorationPlaces: [],
+    storedPets: [],
     message: null,
     loading: false
   }),
@@ -28,7 +32,11 @@ export const usePetStore = defineStore('pet', {
           this.fetchRoom(),
           this.fetchBackgrounds(),
           this.fetchPetTypes(),
-          this.fetchShopItems()
+          this.fetchShopItems(),
+          this.fetchTasks(),
+          this.fetchExplorations(),
+          this.fetchExplorationPlaces(),
+          this.fetchStoredPets()
         ])
       } catch (e) {
         console.error('Fetch error:', e)
@@ -282,16 +290,141 @@ export const usePetStore = defineStore('pet', {
       return false
     },
 
-    async deletePet(petId) {
+    async storePet(petId) {
       try {
-        await axios.delete(`/api/pets/${petId}`)
+        await axios.post(`/api/pets/${petId}/store`)
         await this.fetchPets()
-        this.showMessage('宠物已放生')
+        await this.fetchStoredPets()
+        this.showMessage('宠物已寄存')
         return true
       } catch (e) {
         this.showMessage(e.response?.data?.error || '操作失败')
       }
       return false
+    },
+
+    async takeBackPet(petId) {
+      try {
+        await axios.post(`/api/pets/${petId}/take-back`)
+        await this.fetchPets()
+        await this.fetchStoredPets()
+        this.showMessage('宠物已取回')
+        return true
+      } catch (e) {
+        this.showMessage(e.response?.data?.error || '操作失败')
+      }
+      return false
+    },
+
+    async giveAwayPet(petId) {
+      try {
+        const res = await axios.post(`/api/pets/${petId}/give-away`)
+        if (res.data.success) {
+          this.player.coins = res.data.coins
+          await this.fetchPets()
+          await this.fetchStoredPets()
+          this.showMessage(`已赠送宠物，获得 ${res.data.bonus} 金币感谢金！`)
+          return true
+        }
+      } catch (e) {
+        this.showMessage(e.response?.data?.error || '操作失败')
+      }
+      return false
+    },
+
+    async fetchTasks() {
+      try {
+        const res = await axios.get('/api/tasks')
+        this.tasks = res.data
+      } catch (e) {
+        console.error(e)
+      }
+    },
+
+    async claimTask(taskId) {
+      try {
+        const res = await axios.post(`/api/tasks/${taskId}/claim`)
+        if (res.data.success) {
+          this.player.coins = res.data.coins
+          await this.fetchTasks()
+          await this.fetchInventory()
+          let msg = `领取奖励：${res.data.reward_coins} 金币`
+          if (res.data.reward_item) {
+            msg += ` + 1个物品`
+          }
+          this.showMessage(msg)
+          return true
+        }
+      } catch (e) {
+        this.showMessage(e.response?.data?.error || '领取失败')
+      }
+      return false
+    },
+
+    async fetchExplorations() {
+      try {
+        const res = await axios.get('/api/explorations')
+        this.explorations = res.data
+      } catch (e) {
+        console.error(e)
+      }
+    },
+
+    async fetchExplorationPlaces() {
+      try {
+        const res = await axios.get('/api/exploration/places')
+        this.explorationPlaces = res.data
+      } catch (e) {
+        console.error(e)
+      }
+    },
+
+    async startExploration(petIds, placeId) {
+      try {
+        const res = await axios.post('/api/exploration/start', {
+          pet_ids: petIds,
+          place_id: placeId
+        })
+        if (res.data.success) {
+          await this.fetchPets()
+          await this.fetchExplorations()
+          this.showMessage('探险队伍出发啦！')
+          return true
+        }
+      } catch (e) {
+        this.showMessage(e.response?.data?.error || '出发失败')
+      }
+      return false
+    },
+
+    async claimExploration(expId) {
+      try {
+        const res = await axios.post(`/api/exploration/${expId}/claim`)
+        if (res.data.success) {
+          this.player.coins = res.data.coins
+          await this.fetchPets()
+          await this.fetchExplorations()
+          await this.fetchInventory()
+          let msg = `探险归来！获得 ${res.data.reward_coins} 金币`
+          if (res.data.reward_items?.length) {
+            msg += ` + ${res.data.reward_items.length} 个物品`
+          }
+          this.showMessage(msg)
+          return true
+        }
+      } catch (e) {
+        this.showMessage(e.response?.data?.error || '领取失败')
+      }
+      return false
+    },
+
+    async fetchStoredPets() {
+      try {
+        const res = await axios.get('/api/pets/stored')
+        this.storedPets = res.data
+      } catch (e) {
+        console.error(e)
+      }
     },
 
     async interactPets(petId, targetId, type = 'play') {
