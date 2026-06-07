@@ -301,7 +301,7 @@ def get_player():
 @app.route('/api/pets', methods=['GET'])
 def get_pets():
     db = get_db()
-    pets = db.execute('SELECT * FROM pets').fetchall()
+    pets = db.execute('SELECT * FROM pets WHERE is_stored = 0').fetchall()
     result = []
     for pet in pets:
         pet_dict = calculate_offline_stats(dict(pet))

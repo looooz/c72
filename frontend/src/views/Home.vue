@@ -6,7 +6,7 @@
         <span class="coins">{{ store.player.coins }}</span>
       </div>
       <div class="top-buttons">
-        <button class="btn btn-warning" @click="store.dailyCheckin()">
+        <button class="btn btn-warning" @click="doCheckin()">
           📅 签到
         </button>
         <button class="btn btn-primary" @click="advanceDay">
@@ -516,7 +516,7 @@
       </div>
     </div>
 
-    <div v-if="showTaskModal" class="modal-overlay" @click.self="showTaskModal = false">
+    <div v-if="showTaskModal" class="modal-overlay" @click.self="closeTaskModal">
       <div class="modal-content task-modal">
         <h2>📋 每日任务</h2>
         <p class="task-desc">完成任务获取丰厚奖励！</p>
@@ -558,7 +558,7 @@
             <span v-else class="progress-tag">进行中</span>
           </div>
         </div>
-        <button class="btn" @click="showTaskModal = false">关闭</button>
+        <button class="btn" @click="closeTaskModal">关闭</button>
       </div>
     </div>
 
@@ -829,6 +829,7 @@ const selectedPlace = ref(null)
 const selectedPetIds = ref([])
 
 let refreshInterval = null
+let taskRefreshInterval = null
 
 onMounted(() => {
   refreshInterval = setInterval(() => {
@@ -841,6 +842,9 @@ onMounted(() => {
 onUnmounted(() => {
   if (refreshInterval) {
     clearInterval(refreshInterval)
+  }
+  if (taskRefreshInterval) {
+    clearInterval(taskRefreshInterval)
   }
 })
 
@@ -893,12 +897,14 @@ const feed = (itemId) => {
   if (!store.activePet) return
   store.feedPet(store.activePet.id, itemId)
   showFeedModal.value = false
+  refreshTasksIfOpen()
 }
 
 const clean = (action) => {
   if (!store.activePet) return
   store.cleanPet(store.activePet.id, action)
   showCleanModal.value = false
+  refreshTasksIfOpen()
 }
 
 const play = (game) => {
@@ -909,6 +915,7 @@ const play = (game) => {
     isPlaying.value = false
   }, 1000)
   showPlayModal.value = false
+  refreshTasksIfOpen()
 }
 
 const toggleSleep = () => {
@@ -927,6 +934,14 @@ const buyItem = (itemId) => {
 const useItem = (itemId) => {
   if (!store.activePet) return
   store.useItem(itemId, store.activePet.id)
+  refreshTasksIfOpen()
+}
+
+const doCheckin = async () => {
+  const success = await store.dailyCheckin()
+  if (success) {
+    refreshTasksIfOpen()
+  }
 }
 
 const isBgOwned = (bgId) => {
@@ -1042,6 +1057,31 @@ const closeInteractModal = () => {
 const openTaskModal = async () => {
   showTaskModal.value = true
   await store.fetchTasks()
+  if (taskRefreshInterval) {
+    clearInterval(taskRefreshInterval)
+  }
+  taskRefreshInterval = setInterval(() => {
+    if (showTaskModal.value) {
+      store.fetchTasks()
+    } else {
+      clearInterval(taskRefreshInterval)
+      taskRefreshInterval = null
+    }
+  }, 3000)
+}
+
+const closeTaskModal = () => {
+  showTaskModal.value = false
+  if (taskRefreshInterval) {
+    clearInterval(taskRefreshInterval)
+    taskRefreshInterval = null
+  }
+}
+
+const refreshTasksIfOpen = () => {
+  if (showTaskModal.value) {
+    store.fetchTasks()
+  }
 }
 
 const openExploreModal = async () => {
