@@ -37,15 +37,16 @@
           :key="pet.id"
           class="pet-tab"
           :class="{ active: pet.is_active }"
-          @click="switchPet(pet.id)"
         >
-          <span class="tab-emoji">{{ pet.emoji }}</span>
-          <span class="tab-name">{{ pet.name }}</span>
+          <span class="tab-emoji" @click="switchPet(pet.id)">{{ pet.emoji }}</span>
+          <span class="tab-name" @click="switchPet(pet.id)">{{ pet.name }}</span>
+          <span class="tab-delete" @click="confirmDelete(pet)" title="放生宠物">✕</span>
         </div>
         <button
           v-if="store.pets.length < 3"
           class="add-pet-btn"
           @click="$router.push('/select')"
+          title="领养新宠物"
         >
           +
         </button>
@@ -190,6 +191,14 @@
         <button class="action-btn" @click="showInventoryModal = true">
           <span class="btn-icon">🎒</span>
           <span>背包</span>
+        </button>
+        <button
+          class="action-btn"
+          @click="showInteractModal = true"
+          :disabled="store.pets.length < 2 || store.activePet?.stage === 'egg'"
+        >
+          <span class="btn-icon">🤝</span>
+          <span>互动</span>
         </button>
       </div>
     </div>
@@ -402,6 +411,68 @@
         <button v-if="!currentGame" class="btn" @click="closeGame">关闭</button>
       </div>
     </div>
+
+    <div v-if="showInteractModal" class="modal-overlay" @click.self="showInteractModal = false">
+      <div class="modal-content interact-modal">
+        <h2>🤝 宠物互动</h2>
+        <p class="interact-desc">让你的宠物和小伙伴一起玩吧！</p>
+        
+        <div class="interact-targets">
+          <h4>选择互动对象：</h4>
+          <div class="target-list">
+            <div
+              v-for="pet in otherPets"
+              :key="pet.id"
+              class="target-item card"
+              :class="{ selected: selectedTarget === pet.id }"
+              @click="selectedTarget = pet.id"
+            >
+              <span class="target-emoji">{{ pet.emoji }}</span>
+              <span class="target-name">{{ pet.name }}</span>
+              <span class="target-stage">{{ pet.stage_name }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="interact-types">
+          <h4>选择互动方式：</h4>
+          <div class="type-list">
+            <div
+              v-for="type in interactionTypes"
+              :key="type.id"
+              class="type-item card"
+              :class="{ selected: selectedType === type.id }"
+              @click="selectedType = type.id"
+            >
+              <span class="type-name">{{ type.name }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="interact-actions">
+          <button
+            class="btn btn-primary"
+            @click="doInteract"
+            :disabled="!selectedTarget || !selectedType"
+          >
+            ✨ 开始互动
+          </button>
+          <button class="btn" @click="showInteractModal = false">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showDeleteModal" class="modal-overlay" @click.self="showDeleteModal = false">
+      <div class="modal-content delete-modal">
+        <h3>⚠️ 确认放生宠物？</h3>
+        <p>你确定要将 <strong>{{ petToDelete?.name }}</strong> 放生吗？</p>
+        <p class="warning">放生后宠物将永远离开，无法找回！</p>
+        <div class="delete-actions">
+          <button class="btn btn-danger" @click="deletePet">💔 确认放生</button>
+          <button class="btn" @click="showDeleteModal = false">取消</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -423,6 +494,17 @@ const showDiaryModal = ref(false)
 const showDecorModal = ref(false)
 const showGameModal = ref(false)
 const currentGame = ref(null)
+const showDeleteModal = ref(false)
+const petToDelete = ref(null)
+const showInteractModal = ref(false)
+const selectedTarget = ref(null)
+const selectedType = ref('play')
+const interactionTypes = ref([
+  { id: 'play', name: '一起玩耍 🎮' },
+  { id: 'share', name: '分享零食 🍪' },
+  { id: 'hug', name: '互相抱抱 🤗' },
+  { id: 'chat', name: '聊天谈心 💬' }
+])
 const isPlaying = ref(false)
 
 let refreshInterval = null
@@ -453,6 +535,11 @@ const roomStyle = computed(() => {
     return { background: `linear-gradient(180deg, ${bg.color}88, ${bg.color}44)` }
   }
   return {}
+})
+
+const otherPets = computed(() => {
+  if (!store.activePet) return []
+  return store.pets.filter(p => p.id !== store.activePet.id && p.stage !== 'egg')
 })
 
 const getStatColor = (value) => {
@@ -548,6 +635,30 @@ const handleGameWin = (reward = 20) => {
   store.showMessage(`恭喜获胜！获得 ${reward} 金币！`)
   if (store.activePet) {
     store.activePet.happiness = Math.min(100, store.activePet.happiness + 10)
+  }
+}
+
+const confirmDelete = (pet) => {
+  petToDelete.value = pet
+  showDeleteModal.value = true
+}
+
+const deletePet = async () => {
+  if (!petToDelete.value) return
+  const success = await store.deletePet(petToDelete.value.id)
+  if (success) {
+    showDeleteModal.value = false
+    petToDelete.value = null
+  }
+}
+
+const doInteract = async () => {
+  if (!store.activePet || !selectedTarget.value || !selectedType.value) return
+  const success = await store.interactPets(store.activePet.id, selectedTarget.value, selectedType.value)
+  if (success) {
+    showInteractModal.value = false
+    selectedTarget.value = null
+    selectedType.value = 'play'
   }
 }
 </script>
@@ -1041,6 +1152,169 @@ h3 {
   margin-bottom: 0;
 }
 
+.pet-tab {
+  position: relative;
+}
+
+.tab-delete {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 18px;
+  height: 18px;
+  background: #ef5350;
+  color: white;
+  border-radius: 50%;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s;
+  font-weight: bold;
+}
+
+.pet-tab:hover .tab-delete {
+  opacity: 1;
+}
+
+.delete-modal {
+  max-width: 400px !important;
+  text-align: center;
+}
+
+.delete-modal h3 {
+  color: #ef5350;
+  margin-bottom: 15px;
+}
+
+.delete-modal p {
+  margin-bottom: 10px;
+  color: var(--text-color);
+}
+
+.delete-modal .warning {
+  color: #ef5350;
+  font-weight: bold;
+  margin-bottom: 20px;
+}
+
+.delete-actions {
+  display: flex;
+  gap: 15px;
+  justify-content: center;
+}
+
+.btn-danger {
+  background: #ef5350;
+  color: white;
+}
+
+.btn-danger:hover {
+  background: #e53935;
+}
+
+.interact-modal {
+  max-width: 500px !important;
+}
+
+.interact-modal h2 {
+  text-align: center;
+  color: var(--text-color);
+  margin-bottom: 10px;
+}
+
+.interact-desc {
+  text-align: center;
+  color: #666;
+  margin-bottom: 20px;
+}
+
+.interact-targets,
+.interact-types {
+  margin-bottom: 20px;
+}
+
+.interact-targets h4,
+.interact-types h4 {
+  color: var(--text-color);
+  margin-bottom: 10px;
+}
+
+.target-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.target-item {
+  text-align: center;
+  cursor: pointer;
+  padding: 15px 10px;
+  transition: all 0.2s;
+}
+
+.target-item:hover {
+  transform: translateY(-2px);
+}
+
+.target-item.selected {
+  border-color: var(--primary-color);
+  background: #fff3e0;
+}
+
+.target-emoji {
+  font-size: 2em;
+  display: block;
+  margin-bottom: 5px;
+}
+
+.target-name {
+  font-weight: bold;
+  color: var(--text-color);
+  display: block;
+}
+
+.target-stage {
+  font-size: 0.8em;
+  color: #999;
+}
+
+.type-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.type-item {
+  text-align: center;
+  cursor: pointer;
+  padding: 12px 8px;
+  transition: all 0.2s;
+}
+
+.type-item:hover {
+  transform: translateY(-2px);
+}
+
+.type-item.selected {
+  border-color: var(--primary-color);
+  background: #fff3e0;
+}
+
+.type-name {
+  font-weight: bold;
+  color: var(--text-color);
+}
+
+.interact-actions {
+  display: flex;
+  gap: 15px;
+  justify-content: center;
+  margin-top: 20px;
+}
+
 @media (max-width: 600px) {
   .top-buttons {
     flex-wrap: wrap;
@@ -1062,6 +1336,10 @@ h3 {
   
   .btn-icon {
     font-size: 1.5em;
+  }
+  
+  .tab-delete {
+    opacity: 1;
   }
 }
 </style>

@@ -675,7 +675,7 @@ def advance_day():
     
     coin_reward = random.randint(10, 30)
     player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
-    db.execute('UPDATE player SET coins = coins + ?', (coin_reward,))
+    db.execute('UPDATE player SET coins = coins + ?, last_checkin = NULL', (coin_reward,))
     db.commit()
     
     return jsonify({
@@ -687,6 +687,75 @@ def advance_day():
 @app.route('/api/pet-types', methods=['GET'])
 def get_pet_types():
     return jsonify(PET_TYPES)
+
+INTERACTION_TYPES = [
+    {'id': 'play', 'name': '一起玩耍', 'effect': {'happiness': 15}, 'message': '{p1} 和 {p2} 玩得很开心！'},
+    {'id': 'share', 'name': '分享零食', 'effect': {'happiness': 10, 'hunger': 5}, 'message': '{p1} 和 {p2} 分享了好吃的！'},
+    {'id': 'hug', 'name': '互相抱抱', 'effect': {'happiness': 20}, 'message': '{p1} 和 {p2} 抱抱，很温暖！'},
+    {'id': 'chat', 'name': '聊天谈心', 'effect': {'happiness': 12}, 'message': '{p1} 和 {p2} 聊了很多心事！'}
+]
+
+@app.route('/api/pets/<int:pet_id>/interact', methods=['POST'])
+def interact_pets(pet_id):
+    data = request.json
+    target_pet_id = data.get('target_id')
+    interaction_type = data.get('type', 'play')
+    
+    if not target_pet_id or pet_id == target_pet_id:
+        return jsonify({'error': '请选择另一只宠物互动'}), 400
+    
+    db = get_db()
+    pet1 = db.execute('SELECT * FROM pets WHERE id = ?', (pet_id,)).fetchone()
+    pet2 = db.execute('SELECT * FROM pets WHERE id = ?', (target_pet_id,)).fetchone()
+    
+    if not pet1 or not pet2:
+        return jsonify({'error': '宠物不存在'}), 404
+    
+    pet1_dict = calculate_offline_stats(dict(pet1))
+    pet2_dict = calculate_offline_stats(dict(pet2))
+    
+    if pet1_dict['stage'] == 'egg' or pet2_dict['stage'] == 'egg':
+        return jsonify({'error': '还没孵化的宠物不能互动哦！'}), 400
+    
+    if pet1_dict['happiness'] < 20 or pet2_dict['happiness'] < 20:
+        return jsonify({'error': '有宠物心情不太好，先哄哄它吧！'}), 400
+    
+    interaction = next((i for i in INTERACTION_TYPES if i['id'] == interaction_type), INTERACTION_TYPES[0])
+    effect = interaction['effect']
+    
+    for stat, value in effect.items():
+        if stat in pet1_dict:
+            pet1_dict[stat] = max(0, min(100, pet1_dict[stat] + value))
+        if stat in pet2_dict:
+            pet2_dict[stat] = max(0, min(100, pet2_dict[stat] + value))
+    
+    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    pet1_dict['last_updated'] = now
+    pet2_dict['last_updated'] = now
+    
+    save_pet(pet1_dict)
+    save_pet(pet2_dict)
+    
+    message = interaction['message'].format(p1=pet1_dict['name'], p2=pet2_dict['name'])
+    add_diary_entry(pet_id, 'interact', message)
+    
+    coin_reward = random.randint(5, 15)
+    player = db.execute('SELECT * FROM player LIMIT 1').fetchone()
+    db.execute('UPDATE player SET coins = coins + ?', (coin_reward,))
+    db.commit()
+    
+    return jsonify({
+        'success': True,
+        'message': message,
+        'coins': player['coins'] + coin_reward,
+        'coin_reward': coin_reward,
+        'pet1': pet1_dict,
+        'pet2': pet2_dict
+    })
+
+@app.route('/api/interaction-types', methods=['GET'])
+def get_interaction_types():
+    return jsonify(INTERACTION_TYPES)
 
 @app.route('/api/pets/<int:pet_id>', methods=['DELETE'])
 def delete_pet(pet_id):

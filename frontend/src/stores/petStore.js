@@ -294,6 +294,25 @@ export const usePetStore = defineStore('pet', {
       return false
     },
 
+    async interactPets(petId, targetId, type = 'play') {
+      try {
+        const res = await axios.post(`/api/pets/${petId}/interact`, {
+          target_id: targetId,
+          type
+        })
+        if (res.data.success) {
+          this.player.coins = res.data.coins
+          await this.fetchPets()
+          await this.fetchDiary()
+          this.showMessage(`${res.data.message} 获得 ${res.data.coin_reward} 金币！`)
+          return true
+        }
+      } catch (e) {
+        this.showMessage(e.response?.data?.error || '互动失败')
+      }
+      return false
+    },
+
     showMessage(msg) {
       this.message = msg
       setTimeout(() => {
